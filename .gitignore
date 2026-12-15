@@ -1,0 +1,13 @@
+node_modules
+dist
+dist-ssr
+.vite
+*.local
+*.log
+.DS_Store
+Thumbs.db
+.freebuff/
+.env
+.env.*
+!.env.example
+publik-work/
