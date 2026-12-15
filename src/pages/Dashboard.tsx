@@ -44,9 +44,9 @@ const AUDIT_ICONS: Record<AuditType, typeof PenLine> = {
 
 function greetingForNow(): string {
   const hour = new Date().getHours();
-  if (hour < 12) return "Good morning.";
-  if (hour < 18) return "Good afternoon.";
-  return "Good evening.";
+  if (hour < 12) return "Good morning";
+  if (hour < 18) return "Good afternoon";
+  return "Good evening";
 }
 
 function signerLine(envelope: Envelope): string {
@@ -61,7 +61,7 @@ function signerLine(envelope: Envelope): string {
 }
 
 export function DashboardPage() {
-  const { envelopes } = useAppStore();
+  const { envelopes, user } = useAppStore();
   const sorted = sortByUpdated(envelopes);
   const awaiting = sorted.filter((envelope) => envelope.status === "awaiting");
   const completed = sorted.filter((envelope) => envelope.status === "completed");
@@ -83,7 +83,10 @@ export function DashboardPage() {
           <div className="eyebrow">
             Overview · {formatDateShort(new Date().toISOString())}
           </div>
-          <h1 className="page-title">{greetingForNow()}</h1>
+          <h1 className="page-title">
+            {greetingForNow()}
+            {user ? `, ${firstName(user.name)}` : ""}.
+          </h1>
           <p className="page-subtitle">
             Your signing desk is ready. Here is what is moving today.
           </p>
@@ -93,7 +96,7 @@ export function DashboardPage() {
       <section className="hero">
         <div className="hero-copy">
           <span className="hero-eyebrow">
-            <Sparkles size={14} /> Free · Open source · Local-first
+            <Sparkles size={14} /> Free · Open source · Private workspace
           </span>
           <h2 className="hero-title">
             Sign it. Send it.
@@ -102,8 +105,7 @@ export function DashboardPage() {
           </h2>
           <p className="hero-text">
             Ready-to-use agreements, on-screen signatures, and a clean audit
-            trail. Everything stays in your browser, and the price is always
-            zero.
+            trail — stored in your private workspace. The price is always zero.
           </p>
           <div className="hero-actions">
             <button
@@ -309,7 +311,7 @@ export function DashboardPage() {
           <div className="panel-head">
             <div>
               <h2 className="section-title">Recent activity</h2>
-              <p className="section-subtitle">The latest events on this device.</p>
+              <p className="section-subtitle">The latest events in your workspace.</p>
             </div>
             <button
               type="button"

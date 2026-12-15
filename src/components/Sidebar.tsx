@@ -3,14 +3,16 @@ import {
   Files,
   LayoutDashboard,
   Library,
+  LogOut,
   ShieldCheck,
+  Sparkles,
   X,
   type LucideIcon,
 } from "lucide-react";
 import { TEMPLATES } from "../templates";
 import { useAppStore } from "../store";
 import type { Route } from "../types";
-import { cx, go } from "../utils";
+import { cx, go, initials } from "../utils";
 import { Brand } from "./Brand";
 
 interface NavItem {
@@ -30,7 +32,7 @@ export function Sidebar({
   open: boolean;
   onClose: () => void;
 }) {
-  const { envelopes } = useAppStore();
+  const { user, config, envelopes, signOut } = useAppStore();
 
   const items: NavItem[] = [
     {
@@ -57,6 +59,12 @@ export function Sidebar({
       count: TEMPLATES.length,
     },
     {
+      label: "AI review",
+      path: "/analyze",
+      icon: Sparkles,
+      active: route.page === "analyze",
+    },
+    {
       label: "Activity",
       path: "/activity",
       icon: Activity,
@@ -67,6 +75,12 @@ export function Sidebar({
   function navigate(path: string) {
     go(path);
     onClose();
+  }
+
+  async function handleSignOut() {
+    onClose();
+    await signOut();
+    go("/");
   }
 
   return (
@@ -95,10 +109,14 @@ export function Sidebar({
         </div>
 
         <div className="workspace-chip">
-          <span className="workspace-mark">L</span>
+          <span className="workspace-mark">
+            {initials(user?.name || user?.email || "You").slice(0, 1)}
+          </span>
           <div className="workspace-copy">
-            <span className="workspace-name">Personal workspace</span>
-            <span className="workspace-meta">Local · this browser</span>
+            <span className="workspace-name">{user?.name || "Your workspace"}</span>
+            <span className="workspace-meta" title={user?.email}>
+              {user?.email || "Private account"}
+            </span>
           </div>
         </div>
 
@@ -132,10 +150,23 @@ export function Sidebar({
           </div>
           <strong>Private by default</strong>
           <p>
-            Your documents stay in this browser. No account, no cloud, no
-            subscription.
+            Documents, signatures, and audit trails are stored in your account —
+            not in this browser.
+            {config?.emailMode === "live"
+              ? " Signing emails go out automatically."
+              : config?.emailMode === "console"
+                ? " Local dev: signing emails print to the server console instead of being sent."
+                : " Email delivery is off, so share signing links from each document."}
           </p>
         </div>
+        <button
+          type="button"
+          className="sidebar-signout"
+          onClick={handleSignOut}
+        >
+          <LogOut size={16} />
+          <span>Sign out</span>
+        </button>
         <div className="sidebar-foot">
           <span>DocuSlate 1.0</span>
           <span>MIT License</span>

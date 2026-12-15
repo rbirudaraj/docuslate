@@ -105,7 +105,7 @@ export function DocumentsPage({ query }: { query: URLSearchParams }) {
           <div className="eyebrow">Workspace</div>
           <h1 className="page-title">Documents</h1>
           <p className="page-subtitle">
-            Every agreement you have drafted, sent, or signed — in one tidy place.
+            Every agreement in your private workspace — drafted, sent, or signed — in one tidy place.
           </p>
         </div>
         <button
@@ -153,7 +153,7 @@ export function DocumentsPage({ query }: { query: URLSearchParams }) {
           <h2>
             {emptyBecauseFilter
               ? "Nothing in this view."
-              : "Your signing desk is empty."}
+              : "Your workspace is empty."}
           </h2>
           <p>
             {emptyBecauseFilter

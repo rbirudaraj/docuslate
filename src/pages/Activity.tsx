@@ -68,7 +68,7 @@ export function ActivityPage() {
           <div className="eyebrow">Audit trail</div>
           <h1 className="page-title">Activity</h1>
           <p className="page-subtitle">
-            A running record of every send, open, and signature on this device.
+            A running record of every send, open, and signature in your workspace.
           </p>
         </div>
       </div>

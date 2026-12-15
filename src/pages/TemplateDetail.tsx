@@ -142,8 +142,9 @@ export function TemplateDetailPage({ id }: { id: TemplateId }) {
             <div className="rail-note">
               <ShieldCheck size={16} />
               <span>
-                Each signer gets a private signing link. Signatures and events are
-                recorded in the document's audit trail.
+                Each signer gets a private signing link by email when it is their
+                turn. Signatures and events are recorded in the document's audit
+                trail.
               </span>
             </div>
           </div>

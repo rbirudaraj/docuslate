@@ -5,6 +5,7 @@ import {
   Clock3,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Users,
 } from "lucide-react";
 import { TemplateGlyph } from "../components/TemplateGlyph";
@@ -49,8 +50,8 @@ export function TemplatesPage({ query }: { query: URLSearchParams }) {
             Start with the <em>good stuff.</em>
           </h1>
           <p className="page-subtitle">
-            Practical starting points for the agreements founders and small teams
-            actually sign. Edit every detail before you send.
+            Practical starting points for the agreements founders, creators, and
+            small teams actually sign. Edit every detail before you send.
           </p>
         </div>
         <div className="heading-chips">
@@ -59,6 +60,26 @@ export function TemplatesPage({ query }: { query: URLSearchParams }) {
           </span>
           <span className="heading-chip">No paywall, ever</span>
         </div>
+      </div>
+
+      <div className="analyze-cta panel">
+        <span className="analyze-cta-icon">
+          <Sparkles size={20} />
+        </span>
+        <div className="analyze-cta-copy">
+          <strong>Already have your own template?</strong>
+          <span>
+            Let AI review an existing agreement for missing clauses, risks,
+            signer roles, and editable fields.
+          </span>
+        </div>
+        <button
+          type="button"
+          className="btn btn-outline btn-sm"
+          onClick={() => go("/analyze")}
+        >
+          <Sparkles size={15} /> Analyze a template
+        </button>
       </div>
 
       <div className="template-toolbar">

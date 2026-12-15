@@ -3,7 +3,12 @@ export type TemplateId =
   | "founders-vesting"
   | "advisor"
   | "contractor"
-  | "offer-letter";
+  | "offer-letter"
+  | "website-sale"
+  | "high-ticket-coaching"
+  | "auction-property"
+  | "influencer-brand-deal"
+  | "digital-resale-license";
 
 export type EnvelopeStatus = "draft" | "awaiting" | "completed" | "declined" | "voided";
 export type SignerStatus = "pending" | "signed" | "declined";
@@ -43,7 +48,14 @@ export type Block =
   | { type: "note"; text: string }
   | { type: "spacer" };
 
-export type TemplateCategory = "Confidentiality" | "Equity" | "Hiring" | "Advisory";
+export type TemplateCategory =
+  | "Confidentiality"
+  | "Equity"
+  | "Advisory"
+  | "Hiring"
+  | "Sales"
+  | "Real Estate"
+  | "Creator";
 
 export interface TemplateDef {
   id: TemplateId;
@@ -118,12 +130,57 @@ export interface Envelope {
   completedAt?: string;
   voidedAt?: string;
   audit: AuditEvent[];
+  links?: Record<string, string>;
 }
 
-export interface SharePayload {
-  v: 1;
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  emailVerified: boolean;
+  createdAt: string;
+}
+
+export interface AuthConfig {
+  emailMode: "live" | "console" | "off";
+  aiConfigured: boolean;
+}
+
+export interface EmailDelivery {
+  mode: "live" | "console" | "off";
+  delivered: boolean;
+  to?: string;
+  error?: string;
+}
+
+export interface EnvelopeResponse {
   envelope: Envelope;
-  signerId?: string;
+  emailDelivery?: EmailDelivery | null;
+  nextSigner?: { name: string; email: string } | null;
+}
+
+export interface SigningContext {
+  envelope: Envelope;
+  signerId: string;
+  expiresAt: string;
+}
+
+export interface AiAnalysis {
+  documentType: string;
+  summary: string;
+  missingClauses: Array<{ clause: string; why: string }>;
+  risks: Array<{ clause: string; issue: string; severity: "low" | "medium" | "high" }>;
+  signers: Array<{ role: string; reason: string }>;
+  fields: Array<{ label: string; type: string }>;
+  outline: Array<{ heading: string; summary: string }>;
+  meta: {
+    model: string;
+    truncated: boolean;
+    characters: number;
+    pages?: number | null;
+    notes?: string[];
+  };
+  disclaimer: string;
 }
 
 export type Route =
@@ -133,8 +190,9 @@ export type Route =
   | { page: "template"; id: TemplateId; query: URLSearchParams }
   | { page: "prepare"; templateId: TemplateId; query: URLSearchParams }
   | { page: "document"; id: string; query: URLSearchParams }
-  | { page: "sign"; envelopeId: string; signerId: string; query: URLSearchParams }
+  | { page: "sign"; token: string }
   | { page: "activity" }
+  | { page: "analyze" }
   | { page: "not-found" };
 
 export type Notify = (message: string, tone?: "default" | "success" | "danger") => void;

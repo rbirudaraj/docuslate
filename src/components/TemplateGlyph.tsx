@@ -1,7 +1,12 @@
 import {
   Briefcase,
+  Gavel,
+  Globe,
+  GraduationCap,
   Handshake,
   Lock,
+  Megaphone,
+  Package,
   Sprout,
   UserPlus,
   type LucideIcon,
@@ -14,6 +19,11 @@ const GLYPHS: Record<TemplateId, LucideIcon> = {
   advisor: Handshake,
   contractor: Briefcase,
   "offer-letter": UserPlus,
+  "website-sale": Globe,
+  "high-ticket-coaching": GraduationCap,
+  "auction-property": Gavel,
+  "influencer-brand-deal": Megaphone,
+  "digital-resale-license": Package,
 };
 
 export function TemplateGlyph({

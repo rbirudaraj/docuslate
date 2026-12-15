@@ -1,14 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
   Ban,
-  Check,
   CheckCircle2,
-  Copy,
   FileText,
   Info,
-  Link2,
   Lock,
   MessageSquareText,
   PenLine,
@@ -20,79 +17,71 @@ import {
   Type,
   XCircle,
 } from "lucide-react";
+import { api, ApiRequestError } from "../api";
 import { Brand } from "../components/Brand";
 import { DocumentPaper, PrintPortal } from "../components/DocumentPaper";
 import { Modal } from "../components/Modal";
 import { SignaturePad, type SignaturePadHandle } from "../components/SignaturePad";
-import { useAppStore } from "../store";
-import type { Envelope, Notify, Signature, Signer } from "../types";
+import type {
+  EmailDelivery,
+  Envelope,
+  Notify,
+  Signer,
+  SigningContext,
+} from "../types";
 import {
   avatarColor,
-  copyText,
   cx,
-  decodeEnvelopePayload,
   firstName,
   formatDateTime,
   getSignedCount,
   go,
   initials,
-  makeAudit,
-  makeDocumentLink,
-  makeSignLink,
   templateFor,
 } from "../utils";
 
-type Stage = "review" | "sign" | "done" | "declined" | "unavailable";
+type View = "review" | "sign";
 
-function initialStageFor(
-  envelope: Envelope | undefined,
-  signer: Signer | undefined,
-): Stage {
-  if (!envelope || !signer) return "unavailable";
-  if (signer.status === "signed") return "done";
-  if (signer.status === "declined") return "declined";
-  if (envelope.status === "awaiting") return "review";
-  return "unavailable";
+interface SignedOutcome {
+  nextSigner: { name: string; email: string } | null;
+  emailDelivery: EmailDelivery | null;
 }
 
-function newer(a: Envelope, b: Envelope | undefined): boolean {
-  if (!b) return true;
-  return new Date(a.updatedAt).getTime() > new Date(b.updatedAt).getTime();
+function errorCard(message: string, title: string) {
+  return (
+    <div className="sign-shell">
+      <SignTopBar />
+      <div className="sign-missing">
+        <div className="done-card">
+          <div className="done-icon danger">
+            <XCircle size={32} />
+          </div>
+          <div className="eyebrow">Signing link</div>
+          <h1 className="done-title">{title}</h1>
+          <p className="done-text">{message}</p>
+          <button type="button" className="btn btn-dark" onClick={() => go("/")}>
+            Go to DocuSlate
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function SignPage({
-  envelopeId,
-  signerId,
-  query,
+  token,
   notify,
 }: {
-  envelopeId: string;
-  signerId: string;
-  query: URLSearchParams;
+  token: string;
   notify: Notify;
 }) {
-  const { envelopes, upsertEnvelope } = useAppStore();
   const padRef = useRef<SignaturePadHandle>(null);
-  const recordedView = useRef(false);
-
-  const payload = useMemo(() => decodeEnvelopePayload(query.get("d")), [query]);
-  const snapshotEnv: Envelope | null =
-    payload && payload.envelope.id === envelopeId ? payload.envelope : null;
-  const localEnv = envelopes.find((item) => item.id === envelopeId);
-  const resolvedDoc: Envelope | undefined =
-    localEnv && snapshotEnv
-      ? newer(snapshotEnv, localEnv)
-        ? snapshotEnv
-        : localEnv
-      : localEnv ?? snapshotEnv ?? undefined;
-  const resolvedSigner = resolvedDoc?.signers.find(
-    (item) => item.id === signerId,
-  );
-
-  const [stage, setStage] = useState<Stage>(() =>
-    initialStageFor(resolvedDoc, resolvedSigner),
-  );
+  const [context, setContext] = useState<SigningContext | null>(null);
+  const [loadError, setLoadError] = useState<ApiRequestError | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [view, setView] = useState<View>("review");
   const [signedEnvelope, setSignedEnvelope] = useState<Envelope | null>(null);
+  const [outcome, setOutcome] = useState<SignedOutcome | null>(null);
   const [eConsent, setEConsent] = useState(false);
   const [sigMode, setSigMode] = useState<"draw" | "type">("draw");
   const [drawn, setDrawn] = useState("");
@@ -100,229 +89,105 @@ export function SignPage({
   const [signConsent, setSignConsent] = useState(false);
   const [declineOpen, setDeclineOpen] = useState(false);
   const [declineReason, setDeclineReason] = useState("");
-  const [copied, setCopied] = useState<"next" | "sender" | null>(null);
+  const [busy, setBusy] = useState<"sign" | "decline" | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  // Log the first open of the signing room for this signer.
   useEffect(() => {
-    if (recordedView.current) return;
-    if (!resolvedDoc || !resolvedSigner) return;
-    if (resolvedDoc.status !== "awaiting" || resolvedSigner.status !== "pending") {
-      return;
+    let cancelled = false;
+    setChecking(true);
+    api
+      .signGet(token)
+      .then((ctx) => {
+        if (cancelled) return;
+        setContext(ctx);
+        setLoadError(null);
+        setChecking(false);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setLoadError(
+          error instanceof ApiRequestError
+            ? error
+            : new ApiRequestError(
+                "We couldn't open this signing link. Check your connection and try again.",
+                0,
+                "network_error",
+              ),
+        );
+        setChecking(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  async function refetchContext() {
+    try {
+      const fresh = await api.signGet(token);
+      setContext(fresh);
+      setLoadError(null);
+      setSignedEnvelope(null);
+      setOutcome(null);
+    } catch (error) {
+      setContext(null);
+      setLoadError(
+        error instanceof ApiRequestError
+          ? error
+          : new ApiRequestError(
+              "We couldn't open this signing link. Check your connection and try again.",
+              0,
+              "network_error",
+            ),
+      );
     }
-    recordedView.current = true;
-    const alreadyViewed = resolvedDoc.audit.some(
-      (event) => event.type === "viewed" && event.signerId === signerId,
-    );
-    if (alreadyViewed) return;
-    const now = new Date().toISOString();
-    upsertEnvelope({
-      ...resolvedDoc,
-      updatedAt: now,
-      audit: [
-        ...resolvedDoc.audit,
-        makeAudit(
-          "viewed",
-          resolvedSigner.name,
-          "Opened the signing room.",
-          resolvedSigner.id,
-        ),
-      ],
-    });
-    // This should run once per opened signing link.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [envelopeId, signerId]);
+  }
 
-  const doc = signedEnvelope ?? resolvedDoc;
-  const signer = doc?.signers.find((item) => item.id === signerId);
-
-  if (!doc || !signer) {
+  if (checking && !context && !loadError) {
     return (
       <div className="sign-shell">
         <SignTopBar />
         <div className="sign-missing">
-          <div className="done-card">
-            <div className="done-icon danger">
-              <XCircle size={32} />
-            </div>
-            <div className="eyebrow">Signing link</div>
-            <h1 className="done-title">This signing link is not valid.</h1>
-            <p className="done-text">
-              The link may be incomplete, or the document was created in a
-              different browser. Ask the sender for a fresh link.
-            </p>
-            <button
-              type="button"
-              className="btn btn-dark"
-              onClick={() => go("/")}
-            >
-              Go to DocuSlate
-            </button>
+          <div className="done-card" role="status">
+            <div className="sign-loading-spinner" aria-hidden="true" />
+            <div className="eyebrow">Secure signing room</div>
+            <h1 className="done-title">Opening your document…</h1>
+            <p className="done-text">Checking your private signing link.</p>
           </div>
         </div>
       </div>
     );
   }
 
-  const envelope: Envelope = doc;
-  const currentSigner: Signer = signer;
-  const template = templateFor(envelope);
-  const allSigned = envelope.signers.every((item) => item.status === "signed");
-  const remainingSigner = doc.signers.find((item) => item.status === "pending");
-  const nextLink = remainingSigner ? makeSignLink(doc, remainingSigner.id) : "";
-  const completedLink = makeDocumentLink(doc);
-
-  const hasSignature =
-    sigMode === "draw" ? Boolean(drawn) : Boolean(typedName.trim());
-
-  function switchMode(next: "draw" | "type") {
-    if (next === sigMode) return;
-    setSigMode(next);
-    setDrawn("");
-    setTypedName("");
-    padRef.current?.clear();
-  }
-
-  function signDocument() {
-    if (!hasSignature || !signConsent) return;
-    const now = new Date().toISOString();
-    const signature: Signature =
-      sigMode === "draw"
-        ? { type: "draw", value: drawn, signedAt: now }
-        : {
-            type: "type",
-            value: typedName.trim(),
-            font: "caveat",
-            signedAt: now,
-          };
-
-    const nextSigners: Signer[] = envelope.signers.map((item) =>
-      item.id === currentSigner.id
-        ? { ...item, status: "signed", signedAt: now, signature }
-        : item,
-    );
-    const everyoneSigned = nextSigners.every(
-      (item) => item.status === "signed",
-    );
-    const audit = [
-      ...envelope.audit,
-      makeAudit(
-        "signed",
-        currentSigner.name,
-        `Signed electronically as ${currentSigner.capacity}.`,
-        currentSigner.id,
-      ),
-    ];
-    if (everyoneSigned) {
-      audit.push(
-        makeAudit(
-          "completed",
-          "DocuSlate",
-          "All parties signed. The agreement is complete.",
-        ),
-      );
+  if (loadError && !context) {
+    const code = loadError.code;
+    let title = "This signing link can't be opened.";
+    if (code === "invalid_link" || code === "not_found") {
+      title = "This signing link is not valid.";
+    } else if (code === "link_expired") {
+      title = "This signing link has expired.";
+    } else if (code === "not_your_turn") {
+      title = "This link is not active yet.";
+    } else if (code === "link_used") {
+      title = "This signing link has already been used.";
     }
-
-    const updated: Envelope = {
-      ...envelope,
-      signers: nextSigners,
-      status: everyoneSigned ? "completed" : "awaiting",
-      completedAt: everyoneSigned ? now : undefined,
-      updatedAt: now,
-      audit,
-    };
-    upsertEnvelope(updated);
-    setSignedEnvelope(updated);
-    setStage("done");
-    setCopied(null);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    return errorCard(loadError.message, title);
   }
 
-  function declineDocument() {
-    const now = new Date().toISOString();
-    const reason = declineReason.trim();
-    const updated: Envelope = {
-      ...envelope,
-      status: "declined",
-      updatedAt: now,
-      signers: envelope.signers.map((item) =>
-        item.id === currentSigner.id
-          ? {
-              ...item,
-              status: "declined",
-              declinedAt: now,
-              declineReason: reason || undefined,
-            }
-          : item,
-      ),
-      audit: [
-        ...envelope.audit,
-        makeAudit(
-          "declined",
-          currentSigner.name,
-          reason
-            ? `Declined to sign. Reason: ${reason}`
-            : "Declined to sign.",
-          currentSigner.id,
-        ),
-      ],
-    };
-    upsertEnvelope(updated);
-    setSignedEnvelope(updated);
-    setDeclineOpen(false);
-    setStage("declined");
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
+  const doc = signedEnvelope ?? context?.envelope ?? null;
+  const signer =
+    doc && context
+      ? doc.signers.find((item) => item.id === context.signerId)
+      : undefined;
 
-  async function copyLink(kind: "next" | "sender", link: string, message: string) {
-    const ok = await copyText(link);
-    if (ok) {
-      setCopied(kind);
-      notify(message, "success");
-      window.setTimeout(() => setCopied(null), 2400);
-    } else {
-      notify("Could not copy automatically. Select the link and copy it.", "danger");
-    }
-  }
-
-  // ---------- Unavailable ----------
-  if (stage === "unavailable") {
-    let reason =
-      "This signing request is no longer active. Ask the sender for a fresh link.";
-    if (doc.status === "voided") {
-      reason = "The sender voided this document. It can no longer be signed.";
-    } else if (doc.status === "declined") {
-      reason = "Another signer declined this document, so the signing request has closed.";
-    } else if (doc.status === "completed") {
-      reason = "This document is already complete and signed.";
-    } else if (doc.status === "draft") {
-      reason = "The sender has not shared this document for signature yet.";
-    }
-    return (
-      <div className="sign-shell">
-        <SignTopBar signer={signer} />
-        <div className="sign-missing">
-          <div className="done-card">
-            <div className="done-icon danger">
-              <Ban size={30} />
-            </div>
-            <div className="eyebrow">Signing link closed</div>
-            <h1 className="done-title">This request is no longer active.</h1>
-            <p className="done-text">{reason}</p>
-            <button
-              type="button"
-              className="btn btn-dark"
-              onClick={() => go("/")}
-            >
-              Go to DocuSlate
-            </button>
-          </div>
-        </div>
-      </div>
+  if (!doc || !signer) {
+    return errorCard(
+      "The link may be incomplete, or the document is no longer available. Ask the sender for a fresh link.",
+      "This signing link is not valid.",
     );
   }
 
   // ---------- Declined ----------
-  if (stage === "declined") {
+  if (signer.status === "declined") {
     return (
       <div className="sign-shell">
         <SignTopBar signer={signer} />
@@ -353,7 +218,15 @@ export function SignPage({
   }
 
   // ---------- Done ----------
-  if (stage === "done") {
+  if (signer.status === "signed") {
+    const allSigned = doc.status === "completed";
+    const remainingSigner =
+      doc.signers.find((item) => item.status === "pending") ?? null;
+    const nextDelivery = outcome?.emailDelivery ?? null;
+    const nextEmailed = Boolean(outcome?.nextSigner && nextDelivery?.delivered);
+    const nextEmailFailed = Boolean(
+      outcome?.nextSigner && nextDelivery?.mode === "live" && nextDelivery.error,
+    );
     return (
       <div className="sign-shell">
         <SignTopBar signer={signer} />
@@ -392,7 +265,7 @@ export function SignPage({
                     </span>
                   </div>
                 </div>
-                <div className="done-actions">
+                <div className="done-actions single">
                   <button
                     type="button"
                     className="btn btn-dark btn-lg"
@@ -400,30 +273,11 @@ export function SignPage({
                   >
                     <Printer size={17} /> Print / Save PDF
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-lg"
-                    onClick={() =>
-                      copyLink(
-                        "sender",
-                        completedLink,
-                        "Completed copy link copied.",
-                      )
-                    }
-                  >
-                    {copied === "sender" ? (
-                      <Check size={17} />
-                    ) : (
-                      <Link2 size={17} />
-                    )}
-                    {copied === "sender"
-                      ? "Copied"
-                      : "Copy link for the sender"}
-                  </button>
                 </div>
                 <p className="done-helper">
-                  Send that copy link back to the sender so their local copy shows
-                  the completed document and signatures.
+                  {outcome?.emailDelivery?.delivered
+                    ? "We emailed the sender a completion notice. The completed copy is in their workspace."
+                    : "The sender can see the completed copy in their workspace."}
                 </p>
               </>
             ) : remainingSigner ? (
@@ -448,72 +302,15 @@ export function SignPage({
                     </div>
                   </div>
                   <p className="side-card-text">
-                    Your part is done. Send the next private signing link to{" "}
-                    {firstName(remainingSigner.name)} to keep the document moving.
+                    {nextEmailed
+                      ? `Your part is done. We emailed the next signing link to ${firstName(remainingSigner.name)} at ${remainingSigner.email}.`
+                      : nextEmailFailed
+                        ? `Your part is done. We could not email ${firstName(remainingSigner.name)} automatically. The sender will share the next signing link.`
+                        : `Your part is done. The sender will send ${firstName(remainingSigner.name)} the next signing link.`}
                   </p>
-                  <div className="share-box compact">
-                    <div className="share-box-label">
-                      <Lock size={14} /> Next signing link for{" "}
-                      {remainingSigner.name}
-                    </div>
-                    <div className="share-row">
-                      <input
-                        className="input share-input"
-                        readOnly
-                        value={nextLink}
-                        onFocus={(event) => event.currentTarget.select()}
-                        aria-label="Next signing link"
-                      />
-                      <button
-                        type="button"
-                        className={cx(
-                          "btn btn-sm",
-                          copied === "next" ? "btn-lime" : "btn-dark",
-                        )}
-                        onClick={() =>
-                          copyLink(
-                            "next",
-                            nextLink,
-                            "Next signing link copied.",
-                          )
-                        }
-                      >
-                        {copied === "next" ? (
-                          <Check size={15} />
-                        ) : (
-                          <Copy size={15} />
-                        )}
-                        {copied === "next" ? "Copied" : "Copy"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                <div className="done-actions">
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-lg"
-                    onClick={() =>
-                      copyLink(
-                        "sender",
-                        completedLink,
-                        "Updated copy link copied.",
-                      )
-                    }
-                  >
-                    {copied === "sender" ? (
-                      <Check size={17} />
-                    ) : (
-                      <Link2 size={17} />
-                    )}
-                    {copied === "sender"
-                      ? "Copied"
-                      : "Copy updated copy for the sender"}
-                  </button>
                 </div>
                 <p className="done-helper">
-                  Send that link back to the sender so their local copy shows your
-                  signature. The document becomes complete after every signer has
-                  signed.
+                  Only the next signer needs to act now. You can close this page.
                 </p>
               </>
             ) : (
@@ -527,8 +324,8 @@ export function SignPage({
             )}
 
             <p className="done-foot">
-              <ShieldCheck size={14} /> A record of this signature is stored in
-              the document's audit trail.
+              <ShieldCheck size={14} /> A record of this signature is stored in the
+              document's audit trail on the sender's workspace.
             </p>
           </div>
         </main>
@@ -537,13 +334,137 @@ export function SignPage({
     );
   }
 
-  // ---------- Review or sign ----------
-  const isReview = stage === "review";
-  const signedSoFar = getSignedCount(doc);
+  // ---------- Reviewable? ----------
+  const activeSigner =
+    doc.status === "awaiting"
+      ? doc.signers.find((item) => item.status === "pending")
+      : undefined;
+  if (doc.status !== "awaiting" || activeSigner?.id !== signer.id) {
+    let reason =
+      "This signing request is no longer active. Ask the sender for a fresh link.";
+    if (doc.status === "voided") {
+      reason = "The sender voided this document. It can no longer be signed.";
+    } else if (doc.status === "declined") {
+      reason =
+        "Another signer declined this document, so the signing request has closed.";
+    } else if (doc.status === "completed") {
+      reason = "This document is already complete and signed.";
+    } else if (doc.status === "draft") {
+      reason = "The sender has not shared this document for signature yet.";
+    } else if (activeSigner && activeSigner.id !== signer.id) {
+      reason =
+        "It is not your turn to sign yet. The sender will share your link when it is your turn.";
+    }
+    return (
+      <div className="sign-shell">
+        <SignTopBar signer={signer} />
+        <div className="sign-missing">
+          <div className="done-card">
+            <div className="done-icon danger">
+              <Ban size={30} />
+            </div>
+            <div className="eyebrow">Signing link closed</div>
+            <h1 className="done-title">This request is no longer active.</h1>
+            <p className="done-text">{reason}</p>
+            <button
+              type="button"
+              className="btn btn-dark"
+              onClick={() => go("/")}
+            >
+              Go to DocuSlate
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const envelope: Envelope = doc;
+  const currentSigner: Signer = signer;
+  const template = templateFor(envelope);
+  const hasSignature =
+    sigMode === "draw" ? Boolean(drawn) : Boolean(typedName.trim());
+  const signedSoFar = getSignedCount(envelope);
+  const isReview = view === "review";
+
+  function switchMode(next: "draw" | "type") {
+    if (next === sigMode) return;
+    setSigMode(next);
+    setDrawn("");
+    setTypedName("");
+    setActionError(null);
+    padRef.current?.clear();
+  }
+
+  async function signDocument() {
+    if (!hasSignature || !signConsent || !eConsent || busy) return;
+    setActionError(null);
+    setBusy("sign");
+    const signature =
+      sigMode === "draw"
+        ? { type: "draw" as const, value: drawn }
+        : { type: "type" as const, value: typedName.trim(), font: "caveat" as const };
+    try {
+      const response = await api.signSubmit(token, {
+        eConsent,
+        signConsent,
+        signature,
+      });
+      setSignedEnvelope(response.envelope);
+      setOutcome({
+        nextSigner: response.nextSigner ?? null,
+        emailDelivery: response.emailDelivery ?? null,
+      });
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (error) {
+      const message =
+        error instanceof ApiRequestError
+          ? error.message
+          : "Could not sign the document. Try again.";
+      setActionError(message);
+      notify(message, "danger");
+      if (
+        error instanceof ApiRequestError &&
+        [404, 409, 410].includes(error.status)
+      ) {
+        await refetchContext();
+      }
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function declineDocument() {
+    if (busy) return;
+    setActionError(null);
+    setBusy("decline");
+    try {
+      const response = await api.signDecline(token, declineReason.trim());
+      setSignedEnvelope(response.envelope);
+      setDeclineOpen(false);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (error) {
+      const message =
+        error instanceof ApiRequestError
+          ? error.message
+          : "Could not record your response. Try again.";
+      setActionError(message);
+      notify(message, "danger");
+      if (
+        error instanceof ApiRequestError &&
+        [404, 409, 410].includes(error.status)
+      ) {
+        setDeclineOpen(false);
+        await refetchContext();
+      }
+    } finally {
+      setBusy(null);
+    }
+  }
 
   return (
     <div className="sign-shell">
-      <SignTopBar signer={signer} />
+      <SignTopBar signer={currentSigner} />
 
       <div className="sign-progress">
         <div className="sign-progress-inner">
@@ -551,7 +472,10 @@ export function SignPage({
             type="button"
             className={cx("sign-step", isReview && "sign-step-active")}
             onClick={() => {
-              if (!isReview) setStage("review");
+              if (!isReview) {
+                setView("review");
+                setActionError(null);
+              }
             }}
           >
             <span>1</span> Review
@@ -653,7 +577,8 @@ export function SignPage({
                 className="btn btn-dark btn-lg btn-full"
                 disabled={!eConsent}
                 onClick={() => {
-                  setStage("sign");
+                  setView("sign");
+                  setActionError(null);
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
               >
@@ -668,7 +593,10 @@ export function SignPage({
               <button
                 type="button"
                 className="link-danger sign-decline-link"
-                onClick={() => setDeclineOpen(true)}
+                onClick={() => {
+                  setActionError(null);
+                  setDeclineOpen(true);
+                }}
               >
                 Decline to sign
               </button>
@@ -676,7 +604,8 @@ export function SignPage({
               <div className="sign-privacy">
                 <Lock size={14} />
                 <span>
-                  Signing happens in this browser. No account is needed.
+                  Signing happens in this secure browser session. No account is
+                  needed.
                 </span>
               </div>
             </div>
@@ -780,13 +709,21 @@ export function SignPage({
                 </span>
               </label>
 
+              {actionError && (
+                <div className="form-alert" role="alert">
+                  <Info size={17} />
+                  <span>{actionError}</span>
+                </div>
+              )}
+
               <button
                 type="button"
                 className="btn btn-lime btn-lg btn-full"
-                disabled={!hasSignature || !signConsent}
+                disabled={!hasSignature || !signConsent || busy !== null}
                 onClick={signDocument}
               >
-                <PenLine size={18} /> Sign document
+                <PenLine size={18} />{" "}
+                {busy === "sign" ? "Signing…" : "Sign document"}
               </button>
               {(!hasSignature || !signConsent) && (
                 <p className="sign-disabled-hint">
@@ -803,7 +740,8 @@ export function SignPage({
                   type="button"
                   className="text-link"
                   onClick={() => {
-                    setStage("review");
+                    setView("review");
+                    setActionError(null);
                     window.scrollTo({ top: 0, behavior: "smooth" });
                   }}
                 >
@@ -812,7 +750,10 @@ export function SignPage({
                 <button
                   type="button"
                   className="link-danger"
-                  onClick={() => setDeclineOpen(true)}
+                  onClick={() => {
+                    setActionError(null);
+                    setDeclineOpen(true);
+                  }}
                 >
                   Decline to sign
                 </button>
@@ -822,7 +763,7 @@ export function SignPage({
                 <Lock size={14} />
                 <span>
                   Your signature and the time of signing are saved in the audit
-                  trail.
+                  trail on the sender's workspace.
                 </span>
               </div>
             </div>
@@ -832,7 +773,9 @@ export function SignPage({
 
       <Modal
         open={declineOpen}
-        onClose={() => setDeclineOpen(false)}
+        onClose={() => {
+          if (!busy) setDeclineOpen(false);
+        }}
         eyebrow="Before you decline"
         title="Decline to sign this document?"
         size="sm"
@@ -852,11 +795,18 @@ export function SignPage({
           onChange={(event) => setDeclineReason(event.target.value)}
           placeholder="For example: I need to discuss a change to the payment terms first."
         />
+        {actionError && (
+          <div className="form-alert" role="alert">
+            <Info size={17} />
+            <span>{actionError}</span>
+          </div>
+        )}
         <div className="confirm-actions">
           <button
             type="button"
             className="btn btn-outline"
             onClick={() => setDeclineOpen(false)}
+            disabled={busy !== null}
           >
             Keep reviewing
           </button>
@@ -864,8 +814,10 @@ export function SignPage({
             type="button"
             className="btn btn-danger"
             onClick={declineDocument}
+            disabled={busy !== null}
           >
-            <XCircle size={16} /> Decline to sign
+            <XCircle size={16} />{" "}
+            {busy === "decline" ? "Recording…" : "Decline to sign"}
           </button>
         </div>
       </Modal>

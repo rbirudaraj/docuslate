@@ -1,14 +1,7 @@
-import {
-  compressToEncodedURIComponent,
-  decompressFromEncodedURIComponent,
-} from "lz-string";
 import { TEMPLATE_MAP, isTemplateId } from "./templates";
 import type {
-  AuditEvent,
-  AuditType,
   Envelope,
   Route,
-  SharePayload,
   Signer,
   TemplateDef,
   TemplateId,
@@ -189,59 +182,10 @@ export function statusTone(status: Envelope["status"]): StatusTone {
   }
 }
 
-export function makeAudit(
-  type: AuditType,
-  actor: string,
-  detail: string,
-  signerId?: string,
-): AuditEvent {
-  return {
-    id: uid("evt"),
-    at: new Date().toISOString(),
-    type,
-    actor,
-    detail,
-    ...(signerId ? { signerId } : {}),
-  };
-}
-
 export function sortByUpdated(envelopes: Envelope[]): Envelope[] {
   return [...envelopes].sort(
     (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
   );
-}
-
-export function encodeEnvelope(envelope: Envelope): string {
-  const payload: SharePayload = { v: 1, envelope };
-  return compressToEncodedURIComponent(JSON.stringify(payload));
-}
-
-export function decodeEnvelopePayload(data: string | null): SharePayload | null {
-  if (!data) return null;
-  try {
-    const json = decompressFromEncodedURIComponent(data);
-    if (!json) return null;
-    const parsed = JSON.parse(json) as SharePayload;
-    if (!parsed || parsed.v !== 1 || !parsed.envelope?.id) return null;
-    if (!Array.isArray(parsed.envelope.signers)) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function appBase(): string {
-  return window.location.href.split("#")[0];
-}
-
-export function makeSignLink(envelope: Envelope, signerId: string): string {
-  const data = encodeURIComponent(encodeEnvelope(envelope));
-  return `${appBase()}#/sign/${encodeURIComponent(envelope.id)}/${encodeURIComponent(signerId)}?d=${data}`;
-}
-
-export function makeDocumentLink(envelope: Envelope): string {
-  const data = encodeURIComponent(encodeEnvelope(envelope));
-  return `${appBase()}#/document/${encodeURIComponent(envelope.id)}?d=${data}`;
 }
 
 export async function copyText(text: string): Promise<boolean> {
@@ -354,15 +298,14 @@ export function parseRoute(hash: string): Route {
       return { page: "not-found" };
     }
     case "sign": {
-      const envelopeId = segments[1];
-      const signerId = segments[2];
-      if (envelopeId && signerId) {
-        return { page: "sign", envelopeId, signerId, query };
-      }
+      const token = segments[1];
+      if (token) return { page: "sign", token };
       return { page: "not-found" };
     }
     case "activity":
       return { page: "activity" };
+    case "analyze":
+      return { page: "analyze" };
     default:
       return { page: "not-found" };
   }

@@ -224,9 +224,12 @@ export function TopBar({ onMenu }: { onMenu: () => void }) {
       </div>
 
       <div className="topbar-actions">
-        <span className="local-pill">
+        <span
+          className="local-pill"
+          title="Only your signed-in account can see your documents"
+        >
           <ShieldCheck size={14} />
-          Local-only
+          Private workspace
         </span>
         <button
           type="button"

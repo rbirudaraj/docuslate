@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -9,7 +9,7 @@ import {
   Eye,
   FilePenLine,
   FileText,
-  Link2,
+  Info,
   Lock,
   PenLine,
   PencilLine,
@@ -18,6 +18,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
+import { api, ApiRequestError } from "../api";
 import {
   DocumentPaper,
   PrintPortal,
@@ -32,7 +33,6 @@ import {
   avatarColor,
   copyText,
   cx,
-  decodeEnvelopePayload,
   firstName,
   formatDateShort,
   formatDateTime,
@@ -41,9 +41,6 @@ import {
   go,
   initials,
   lowerFirst,
-  makeAudit,
-  makeDocumentLink,
-  makeSignLink,
   preparePath,
   relativeTime,
   templateFor,
@@ -61,56 +58,94 @@ const AUDIT_ICONS: Record<AuditType, typeof PenLine> = {
 
 export function DocumentDetailPage({
   id,
-  query,
   notify,
 }: {
   id: string;
-  query: URLSearchParams;
   notify: Notify;
 }) {
-  const { envelopes, upsertEnvelope, removeEnvelope } = useAppStore();
-  const [copiedKind, setCopiedKind] = useState<"sign" | "copy" | null>(null);
+  const {
+    envelopes,
+    upsertEnvelope,
+    removeEnvelope,
+    getEnvelope,
+    config,
+    signOut,
+  } = useAppStore();
+  const cachedRef = useRef<Envelope | undefined>(
+    envelopes.find((item) => item.id === id),
+  );
+  const [doc, setDoc] = useState<Envelope | null>(cachedRef.current ?? null);
+  const [loading, setLoading] = useState(!cachedRef.current);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [copiedKind, setCopiedKind] = useState<"sign" | null>(null);
   const [confirmAction, setConfirmAction] = useState<"void" | "delete" | null>(
     null,
   );
-
-  const incoming = useMemo(() => {
-    const payload = decodeEnvelopePayload(query.get("d"));
-    if (!payload || payload.envelope.id !== id) return null;
-    return payload.envelope;
-  }, [id, query]);
+  const [busy, setBusy] = useState<"void" | "delete" | null>(null);
 
   useEffect(() => {
-    const snap = incoming;
-    if (!snap) return;
-    const current = envelopes.find((item) => item.id === id);
-    if (
-      !current ||
-      new Date(snap.updatedAt).getTime() > new Date(current.updatedAt).getTime()
-    ) {
-      upsertEnvelope(snap);
-    }
-    // Only react to a new incoming snapshot or document id.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [incoming, id, upsertEnvelope]);
+    let cancelled = false;
+    getEnvelope(id)
+      .then((fresh) => {
+        if (cancelled) return;
+        setDoc(fresh);
+        setLoadError(null);
+        setLoading(false);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        if (error instanceof ApiRequestError) {
+          if (error.status === 401) {
+            void signOut();
+            return;
+          }
+          if (!cachedRef.current) {
+            setLoadError(error.status === 404 ? "not_found" : error.message);
+            setDoc(null);
+          }
+        } else if (!cachedRef.current) {
+          setLoadError("We couldn't load this document. Check your connection and try again.");
+          setDoc(null);
+        }
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id, getEnvelope, signOut]);
 
-  const local = envelopes.find((envelope) => envelope.id === id);
-  const doc: Envelope | undefined =
-    local && incoming && incoming.id === id
-      ? new Date(incoming.updatedAt).getTime() > new Date(local.updatedAt).getTime()
-        ? incoming
-        : local
-      : local ?? incoming ?? undefined;
+  if (loading && !doc) {
+    return (
+      <div className="page document-detail-page">
+        <div className="empty-state panel" role="status">
+          <div className="empty-orb">
+            <FileText size={24} />
+          </div>
+          <h2>Loading your document…</h2>
+          <p>Fetching the latest status from your private workspace.</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!doc) {
+    const notFound = loadError === "not_found";
     return (
-      <div className="page">
+      <div className="page document-detail-page">
         <div className="empty-state panel">
           <div className="empty-orb">
             <FileText size={24} />
           </div>
-          <h2>We couldn't find that document.</h2>
-          <p>It may have been deleted, or the link is incomplete.</p>
+          <h2>
+            {notFound
+              ? "We couldn't find that document."
+              : "We couldn't load that document."}
+          </h2>
+          <p>
+            {notFound
+              ? "It may have been deleted, or it belongs to another account."
+              : loadError ?? "Check your connection and try again."}
+          </p>
           <button
             type="button"
             className="btn btn-dark"
@@ -126,10 +161,13 @@ export function DocumentDetailPage({
   const envelope: Envelope = doc;
   const template = templateFor(envelope);
   const activeSigner = getActiveSigner(envelope);
-  const signedCount = getSignedCount(doc);
-  const shareLink = activeSigner ? makeSignLink(doc, activeSigner.id) : "";
-  const declinedSigner = doc.signers.find((signer) => signer.status === "declined");
-  const sortedAudit = [...doc.audit].sort(
+  const signedCount = getSignedCount(envelope);
+  const shareLink = activeSigner ? envelope.links?.[activeSigner.id] ?? "" : "";
+  const emailMode = config?.emailMode ?? "off";
+  const declinedSigner = envelope.signers.find(
+    (signer) => signer.status === "declined",
+  );
+  const sortedAudit = [...envelope.audit].sort(
     (a, b) => new Date(b.at).getTime() - new Date(a.at).getTime(),
   );
 
@@ -145,47 +183,58 @@ export function DocumentDetailPage({
     }
   }
 
-  async function copyDocumentLink() {
-    const ok = await copyText(makeDocumentLink(envelope));
-    if (ok) {
-      setCopiedKind("copy");
-      notify("Copy link copied.", "success");
-      window.setTimeout(() => setCopiedKind(null), 2200);
-    } else {
-      notify("Could not copy automatically.", "danger");
-    }
-  }
-
   function printDocument() {
     window.print();
   }
 
-  function voidDocument() {
-    const now = new Date().toISOString();
-    const updated: Envelope = {
-      ...envelope,
-      status: "voided",
-      voidedAt: now,
-      updatedAt: now,
-      audit: [
-        ...envelope.audit,
-        makeAudit(
-          "voided",
-          "You",
-          "Voided the document before all signatures were collected.",
-        ),
-      ],
-    };
-    upsertEnvelope(updated);
-    setConfirmAction(null);
-    notify("Document voided.", "success");
+  async function voidDocument() {
+    if (busy) return;
+    setBusy("void");
+    try {
+      const response = await api.voidEnvelope(envelope.id);
+      upsertEnvelope(response.envelope);
+      setDoc(response.envelope);
+      setConfirmAction(null);
+      notify("Document voided.", "success");
+    } catch (error) {
+      if (error instanceof ApiRequestError) {
+        if (error.status === 401) {
+          await signOut();
+          return;
+        }
+        notify(error.message, "danger");
+      } else {
+        notify("Could not void the document. Try again.", "danger");
+      }
+      setConfirmAction(null);
+    } finally {
+      setBusy(null);
+    }
   }
 
-  function deleteDraft() {
-    removeEnvelope(envelope.id);
-    setConfirmAction(null);
-    notify("Draft deleted.");
-    go("/documents");
+  async function deleteDraft() {
+    if (busy) return;
+    setBusy("delete");
+    try {
+      await api.deleteEnvelope(envelope.id);
+      removeEnvelope(envelope.id);
+      setConfirmAction(null);
+      notify("Draft deleted.");
+      go("/documents");
+    } catch (error) {
+      if (error instanceof ApiRequestError) {
+        if (error.status === 401) {
+          await signOut();
+          return;
+        }
+        notify(error.message, "danger");
+      } else {
+        notify("Could not delete the draft. Try again.", "danger");
+      }
+      setConfirmAction(null);
+    } finally {
+      setBusy(null);
+    }
   }
 
   return (
@@ -206,43 +255,34 @@ export function DocumentDetailPage({
             className="doc-glyph doc-glyph-lg"
             style={{ background: template.tint, color: template.ink }}
           >
-            <TemplateGlyph id={doc.templateId} size={26} />
+            <TemplateGlyph id={envelope.templateId} size={26} />
           </span>
           <div className="detail-header-copy">
             <div className="detail-header-tags">
-              <StatusBadge envelope={doc} />
+              <StatusBadge envelope={envelope} />
               <span className="soft-pill">{template.name}</span>
             </div>
-            <h1 className="detail-header-title">{doc.title}</h1>
+            <h1 className="detail-header-title">{envelope.title}</h1>
             <p className="detail-header-meta">
-              Created {formatDateShort(doc.createdAt)} · {doc.signers.length}{" "}
-              signer{doc.signers.length === 1 ? "" : "s"} · ID{" "}
-              {doc.id.slice(-8)}
+              Created {formatDateShort(envelope.createdAt)} ·{" "}
+              {envelope.signers.length} signer
+              {envelope.signers.length === 1 ? "" : "s"} · ID{" "}
+              {envelope.id.slice(-8)}
             </p>
           </div>
         </div>
 
         <div className="detail-header-actions">
-          {doc.status === "completed" && (
-            <>
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                onClick={copyDocumentLink}
-              >
-                {copiedKind === "copy" ? <Check size={15} /> : <Link2 size={15} />}
-                {copiedKind === "copy" ? "Copied" : "Copy link"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-dark btn-sm"
-                onClick={printDocument}
-              >
-                <Printer size={15} /> Print / Save PDF
-              </button>
-            </>
+          {envelope.status === "completed" && (
+            <button
+              type="button"
+              className="btn btn-dark btn-sm"
+              onClick={printDocument}
+            >
+              <Printer size={15} /> Print / Save PDF
+            </button>
           )}
-          {doc.status === "awaiting" && activeSigner && (
+          {envelope.status === "awaiting" && activeSigner && shareLink && (
             <button
               type="button"
               className="btn btn-dark btn-sm"
@@ -252,20 +292,20 @@ export function DocumentDetailPage({
               {copiedKind === "sign" ? "Copied" : "Copy signing link"}
             </button>
           )}
-          {doc.status === "draft" && (
+          {envelope.status === "draft" && (
             <button
               type="button"
               className="btn btn-dark btn-sm"
-              onClick={() => go(preparePath(doc.templateId, doc.id))}
+              onClick={() => go(preparePath(envelope.templateId, envelope.id))}
             >
               <PencilLine size={15} /> Continue editing
             </button>
           )}
-          {(doc.status === "declined" || doc.status === "voided") && (
+          {(envelope.status === "declined" || envelope.status === "voided") && (
             <button
               type="button"
               className="btn btn-dark btn-sm"
-              onClick={() => go(`/prepare/${doc.templateId}`)}
+              onClick={() => go(`/prepare/${envelope.templateId}`)}
             >
               Use template again <ArrowRight size={15} />
             </button>
@@ -273,11 +313,11 @@ export function DocumentDetailPage({
         </div>
       </div>
 
-      {(doc.status === "voided" || doc.status === "declined") && (
+      {(envelope.status === "voided" || envelope.status === "declined") && (
         <div className="detail-banner">
-          {doc.status === "voided" ? <Ban size={17} /> : <XCircle size={17} />}
+          {envelope.status === "voided" ? <Ban size={17} /> : <XCircle size={17} />}
           <span>
-            {doc.status === "voided"
+            {envelope.status === "voided"
               ? "This document was voided and can no longer be signed."
               : `${declinedSigner?.name || "A signer"} declined to sign this document.`}
           </span>
@@ -298,15 +338,15 @@ export function DocumentDetailPage({
           <div className="paper-viewport">
             <DocumentPaper
               template={template}
-              fields={doc.fields}
-              signers={doc.signers}
-              envelope={doc}
+              fields={envelope.fields}
+              signers={envelope.signers}
+              envelope={envelope}
             />
           </div>
         </section>
 
         <aside className="detail-side">
-          {doc.status === "awaiting" && activeSigner && (
+          {envelope.status === "awaiting" && activeSigner && (
             <div className="side-card side-card-share">
               <div className="side-card-eyebrow">
                 <span className="pulse-dot" /> Next to sign
@@ -324,44 +364,70 @@ export function DocumentDetailPage({
                   <small>{activeSigner.capacity}</small>
                 </div>
               </div>
-              <p className="side-card-text">
-                Copy this private link and send it to {firstName(activeSigner.name)}.
-                DocuSlate runs in your browser and does not send email for you.
-              </p>
-              <div className="share-box compact">
-                <div className="share-box-label">
-                  <Lock size={14} /> Private signing link
+              {emailMode === "live" ? (
+                <p className="side-card-text">
+                  We emailed the private signing link to{" "}
+                  {firstName(activeSigner.name)} at {activeSigner.email}. You can
+                  also copy the link below as a backup.
+                </p>
+              ) : emailMode === "console" ? (
+                <p className="side-card-text">
+                  Local dev: email is in console mode, so no real email was sent.
+                  Copy this private link and send it to{" "}
+                  {firstName(activeSigner.name)} directly.
+                </p>
+              ) : (
+                <p className="side-card-text">
+                  Automatic email is not set up on this server, so copy this private
+                  link and send it to {firstName(activeSigner.name)} directly.
+                </p>
+              )}
+              {shareLink ? (
+                <div className="share-box compact">
+                  <div className="share-box-label">
+                    <Lock size={14} /> Private signing link
+                  </div>
+                  <div className="share-row">
+                    <input
+                      className="input share-input"
+                      readOnly
+                      value={shareLink}
+                      onFocus={(event) => event.currentTarget.select()}
+                      aria-label="Signing link"
+                    />
+                    <button
+                      type="button"
+                      className={cx(
+                        "btn btn-sm",
+                        copiedKind === "sign" ? "btn-lime" : "btn-dark",
+                      )}
+                      onClick={copySigningLink}
+                    >
+                      {copiedKind === "sign" ? (
+                        <Check size={15} />
+                      ) : (
+                        <Copy size={15} />
+                      )}
+                      {copiedKind === "sign" ? "Copied" : "Copy"}
+                    </button>
+                  </div>
                 </div>
-                <div className="share-row">
-                  <input
-                    className="input share-input"
-                    readOnly
-                    value={shareLink}
-                    onFocus={(event) => event.currentTarget.select()}
-                    aria-label="Signing link"
-                  />
-                  <button
-                    type="button"
-                    className={cx(
-                      "btn btn-sm",
-                      copiedKind === "sign" ? "btn-lime" : "btn-dark",
-                    )}
-                    onClick={copySigningLink}
-                  >
-                    {copiedKind === "sign" ? (
-                      <Check size={15} />
-                    ) : (
-                      <Copy size={15} />
-                    )}
-                    {copiedKind === "sign" ? "Copied" : "Copy"}
-                  </button>
+              ) : (
+                <div className="inline-note">
+                  <Info size={15} />
+                  <span>
+                    The signing link is not available right now. Reload the page to
+                    fetch it.
+                  </span>
                 </div>
-              </div>
+              )}
               <div className="inline-note">
                 <FilePenLine size={15} />
                 <span>
-                  One signer at a time. After {firstName(activeSigner.name)} signs,
-                  come back here to copy the link for the next signer.
+                  One signer at a time.{" "}
+                  {emailMode === "live"
+                    ? `When ${firstName(activeSigner.name)} signs, DocuSlate emails the next signer automatically.`
+                    : `After ${firstName(activeSigner.name)} signs, come back here to copy the link for the next signer.`}
                 </span>
               </div>
               <button
@@ -374,28 +440,28 @@ export function DocumentDetailPage({
             </div>
           )}
 
-          {doc.status === "awaiting" && !activeSigner && (
+          {envelope.status === "awaiting" && !activeSigner && (
             <div className="side-card">
               <div className="side-card-eyebrow">Awaiting signature</div>
               <h3 className="side-card-title">All signers are up to date.</h3>
               <p className="side-card-text">
-                Refresh this page if the status does not update.
+                Reload this page if the status does not update.
               </p>
             </div>
           )}
 
-          {doc.status === "draft" && (
+          {envelope.status === "draft" && (
             <div className="side-card side-card-draft">
               <div className="side-card-eyebrow">Draft</div>
               <h3 className="side-card-title">Not shared yet.</h3>
               <p className="side-card-text">
-                Keep filling in the details, then send it for signature. Nothing
-                leaves this browser.
+                Keep filling in the details, then send it for signature. Drafts are
+                only visible in your private workspace.
               </p>
               <button
                 type="button"
                 className="btn btn-dark btn-full"
-                onClick={() => go(preparePath(doc.templateId, doc.id))}
+                onClick={() => go(preparePath(envelope.templateId, envelope.id))}
               >
                 <PencilLine size={16} /> Continue editing
               </button>
@@ -409,7 +475,7 @@ export function DocumentDetailPage({
             </div>
           )}
 
-          {doc.status === "completed" && (
+          {envelope.status === "completed" && (
             <div className="side-card side-card-done">
               <div className="done-mark">
                 <CheckCircle2 size={28} />
@@ -417,8 +483,9 @@ export function DocumentDetailPage({
               <div className="side-card-eyebrow">Complete</div>
               <h3 className="side-card-title">Signed by everyone.</h3>
               <p className="side-card-text">
-                Completed {formatDateTime(doc.completedAt)}. Print or save a PDF
-                with all signatures and the certificate of completion.
+                Completed {formatDateTime(envelope.completedAt)}. The signed copy and
+                its audit trail are stored in your private workspace. Print or save
+                a PDF with all signatures and the certificate of completion.
               </p>
               <button
                 type="button"
@@ -427,18 +494,10 @@ export function DocumentDetailPage({
               >
                 <Printer size={16} /> Print / Save PDF
               </button>
-              <button
-                type="button"
-                className="btn btn-outline btn-full btn-sm"
-                onClick={copyDocumentLink}
-              >
-                {copiedKind === "copy" ? <Check size={15} /> : <Link2 size={15} />}
-                {copiedKind === "copy" ? "Copy link copied" : "Copy link to this signed copy"}
-              </button>
             </div>
           )}
 
-          {doc.status === "declined" && (
+          {envelope.status === "declined" && (
             <div className="side-card side-card-declined">
               <div className="side-card-eyebrow">Declined</div>
               <h3 className="side-card-title">
@@ -453,26 +512,26 @@ export function DocumentDetailPage({
               <button
                 type="button"
                 className="btn btn-dark btn-full"
-                onClick={() => go(`/prepare/${doc.templateId}`)}
+                onClick={() => go(`/prepare/${envelope.templateId}`)}
               >
                 Use template again <ArrowRight size={15} />
               </button>
             </div>
           )}
 
-          {doc.status === "voided" && (
+          {envelope.status === "voided" && (
             <div className="side-card side-card-draft">
               <div className="side-card-eyebrow">Voided</div>
               <h3 className="side-card-title">This document is void.</h3>
               <p className="side-card-text">
-                Voided {formatDateTime(doc.voidedAt)}. Signing links for this
+                Voided {formatDateTime(envelope.voidedAt)}. Signing links for this
                 document no longer work. Start a fresh copy if you still need
                 signatures.
               </p>
               <button
                 type="button"
                 className="btn btn-dark btn-full"
-                onClick={() => go(`/prepare/${doc.templateId}`)}
+                onClick={() => go(`/prepare/${envelope.templateId}`)}
               >
                 Use template again <ArrowRight size={15} />
               </button>
@@ -483,14 +542,14 @@ export function DocumentDetailPage({
             <div className="side-card-head">
               <h3>Signers</h3>
               <span className="side-card-count">
-                {signedCount} of {doc.signers.length} signed
+                {signedCount} of {envelope.signers.length} signed
               </span>
             </div>
-            {doc.signers.length === 0 ? (
+            {envelope.signers.length === 0 ? (
               <p className="side-card-text">No signers have been added yet.</p>
             ) : (
               <div className="detail-signer-list">
-                {doc.signers.map((signer, index) => {
+                {envelope.signers.map((signer, index) => {
                   const isActive = activeSigner?.id === signer.id;
                   return (
                     <div
@@ -524,7 +583,7 @@ export function DocumentDetailPage({
                           )}
                           {signer.status === "pending" &&
                             !isActive &&
-                            doc.status === "awaiting" && (
+                            envelope.status === "awaiting" && (
                               <span className="signer-state state-waiting">
                                 Waiting · #{index + 1}
                               </span>
@@ -560,7 +619,9 @@ export function DocumentDetailPage({
           <div className="side-card">
             <div className="side-card-head">
               <h3>Audit trail</h3>
-              <span className="side-card-count">{doc.audit.length} events</span>
+              <span className="side-card-count">
+                {envelope.audit.length} events
+              </span>
             </div>
             <div className="audit-timeline">
               {sortedAudit.map((event) => {
@@ -574,7 +635,10 @@ export function DocumentDetailPage({
                       <span className="timeline-text">
                         <strong>{event.actor}</strong> {lowerFirst(event.detail)}
                       </span>
-                      <span className="timeline-meta" title={formatDateTime(event.at)}>
+                      <span
+                        className="timeline-meta"
+                        title={formatDateTime(event.at)}
+                      >
                         {relativeTime(event.at)} · {formatDateTime(event.at)}
                       </span>
                     </div>
@@ -585,8 +649,8 @@ export function DocumentDetailPage({
             <div className="inline-note">
               <Lock size={15} />
               <span>
-                Stored with this document in your browser. Completed documents
-                include this trail when printed.
+                Stored with this document in your private workspace. Completed
+                documents include this trail when printed.
               </span>
             </div>
           </div>
@@ -595,23 +659,28 @@ export function DocumentDetailPage({
 
       <Modal
         open={confirmAction !== null}
-        onClose={() => setConfirmAction(null)}
+        onClose={() => {
+          if (!busy) setConfirmAction(null);
+        }}
         eyebrow="Please confirm"
         title={
-          confirmAction === "void" ? "Void this document?" : "Delete this draft?"
+          confirmAction === "void"
+            ? "Void this document?"
+            : "Delete this draft?"
         }
         size="sm"
       >
         <p className="confirm-text">
           {confirmAction === "void"
             ? "Voiding stops the signing process. Any signing link already shared will no longer work, and this cannot be undone."
-            : "This draft will be removed from this browser. This cannot be undone."}
+            : "This draft will be permanently removed from your workspace. This cannot be undone."}
         </p>
         <div className="confirm-actions">
           <button
             type="button"
             className="btn btn-outline"
             onClick={() => setConfirmAction(null)}
+            disabled={busy !== null}
           >
             {confirmAction === "void" ? "Keep document" : "Keep draft"}
           </button>
@@ -619,21 +688,23 @@ export function DocumentDetailPage({
             type="button"
             className="btn btn-danger"
             onClick={confirmAction === "void" ? voidDocument : deleteDraft}
+            disabled={busy !== null}
           >
             {confirmAction === "void" ? (
               <>
-                <Ban size={16} /> Void document
+                <Ban size={16} /> {busy === "void" ? "Voiding…" : "Void document"}
               </>
             ) : (
               <>
-                <Trash2 size={16} /> Delete draft
+                <Trash2 size={16} />{" "}
+                {busy === "delete" ? "Deleting…" : "Delete draft"}
               </>
             )}
           </button>
         </div>
       </Modal>
 
-      {doc.status === "completed" && <PrintPortal envelope={doc} />}
+      {envelope.status === "completed" && <PrintPortal envelope={envelope} />}
     </div>
   );
 }

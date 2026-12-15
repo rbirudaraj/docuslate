@@ -3,22 +3,25 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "DocuSlate — a free, open-source, local-first document signing app with ready-to-use agreement templates.",
+  "description": "DocuSlate — a free, open-source document signing app with templates, private accounts, secure signing links, and AI template review.",
   "license": "MIT",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
+    "dev": "node scripts/dev.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:backend": "node --check backend/api.mjs && node --check backend/ai.mjs && node --check backend/email.mjs && node --check backend/store-local.mjs && node --check backend/store-blobs.mjs && node --check scripts/dev.mjs && node --check netlify/functions/api.mjs"
   },
   "dependencies": {
     "@fontsource-variable/caveat": "^5.3.1",
     "@fontsource-variable/instrument-sans": "^5.3.1",
     "@fontsource-variable/newsreader": "^5.3.1",
+    "@netlify/blobs": "^11.1.13",
     "lucide-react": "^0.468.0",
-    "lz-string": "^1.5.0",
+    "mammoth": "^1.13.1",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "unpdf": "^3.1.0"
   },
   "devDependencies": {
     "@types/react": "^18.3.12",

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -15,12 +15,13 @@ import {
   ShieldCheck,
   Users,
 } from "lucide-react";
+import { api, ApiRequestError, type EnvelopeInput } from "../api";
 import { DocumentPaper } from "../components/DocumentPaper";
 import { Modal } from "../components/Modal";
 import { TemplateGlyph } from "../components/TemplateGlyph";
 import { TEMPLATE_MAP } from "../templates";
 import { useAppStore } from "../store";
-import type { Envelope, Notify, Signer, TemplateId } from "../types";
+import type { EmailDelivery, Envelope, Notify, Signer, TemplateId } from "../types";
 import {
   copyText,
   cx,
@@ -30,9 +31,6 @@ import {
   initFields,
   initSigners,
   isValidEmail,
-  makeAudit,
-  makeSignLink,
-  uid,
 } from "../utils";
 
 export function PreparePage({
@@ -45,31 +43,62 @@ export function PreparePage({
   notify: Notify;
 }) {
   const template = TEMPLATE_MAP[templateId];
-  const { envelopes, upsertEnvelope } = useAppStore();
+  const { getEnvelope, upsertEnvelope, config, signOut } = useAppStore();
   const draftId = query.get("draft");
-  const existingDraft = draftId
-    ? envelopes.find(
-        (item) =>
-          item.id === draftId &&
-          item.status === "draft" &&
-          item.templateId === templateId,
-      )
-    : undefined;
-
   const [fields, setFields] = useState<Record<string, string>>(() =>
-    initFields(template, existingDraft?.fields),
+    initFields(template),
   );
-  const [signers, setSigners] = useState<Signer[]>(() =>
-    initSigners(template, existingDraft?.signers),
-  );
-  const [title, setTitle] = useState(
-    existingDraft?.title ?? template.defaultTitle,
-  );
-  const [message, setMessage] = useState(existingDraft?.message ?? "");
+  const [signers, setSigners] = useState<Signer[]>(() => initSigners(template));
+  const [title, setTitle] = useState(template.defaultTitle);
+  const [message, setMessage] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [loadingDraft, setLoadingDraft] = useState(Boolean(draftId));
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<"save" | "send" | null>(null);
   const [sentEnvelope, setSentEnvelope] = useState<Envelope | null>(null);
-  const [firstSignerId, setFirstSignerId] = useState("");
+  const [emailDelivery, setEmailDelivery] = useState<EmailDelivery | null>(null);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!draftId) return;
+    let cancelled = false;
+    setLoadingDraft(true);
+    setLoadError(null);
+    getEnvelope(draftId)
+      .then((env) => {
+        if (cancelled) return;
+        if (env.status !== "draft" || env.templateId !== templateId) {
+          setLoadError(
+            "This draft can no longer be edited. It may have been sent or deleted.",
+          );
+          return;
+        }
+        setFields(initFields(template, env.fields));
+        setSigners(initSigners(template, env.signers));
+        setTitle(env.title);
+        setMessage(env.message ?? "");
+        setEditingId(env.id);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err instanceof ApiRequestError) {
+          if (err.status === 401) {
+            void signOut();
+            return;
+          }
+          setLoadError(err.message);
+        } else {
+          setLoadError("We couldn't load this draft. Try again.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingDraft(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [draftId, templateId, template, getEnvelope, signOut]);
 
   const errorCount = Object.keys(errors).length;
 
@@ -162,78 +191,77 @@ export function PreparePage({
     }, 60);
   }
 
-  function saveDraft() {
-    const now = new Date().toISOString();
-    const id = existingDraft?.id ?? uid("env");
-    const draft: Envelope = {
-      id,
-      templateId,
-      title: title.trim() || template.defaultTitle,
-      status: "draft",
-      fields,
-      signers: signers.map((signer) => ({ ...signer, name: signer.name.trim(), email: signer.email.trim() })),
-      message: message.trim(),
-      createdAt: existingDraft?.createdAt ?? now,
-      updatedAt: now,
-      audit:
-        existingDraft?.audit ??
-        [makeAudit("created", "You", `Draft created from the ${template.name} template.`)],
-    };
-    upsertEnvelope(draft);
-    notify("Draft saved.", "success");
-    go(`/document/${id}`);
-  }
+  async function persist(send: boolean) {
+    if (busy) return;
+    if (send) {
+      const nextErrors = validate();
+      showErrors(nextErrors);
+      if (Object.keys(nextErrors).length > 0) return;
+    }
 
-  function sendForSignature() {
-    const nextErrors = validate();
-    showErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
-
-    const now = new Date().toISOString();
-    const id = existingDraft?.id ?? uid("env");
     const cleanSigners = signers.map((signer) => ({
       ...signer,
       name: signer.name.trim(),
       email: signer.email.trim(),
     }));
-    const audit = existingDraft?.audit
-      ? [...existingDraft.audit]
-      : [
-          makeAudit(
-            "created",
-            "You",
-            `Created from the ${template.name} template.`,
-          ),
-        ];
-    audit.push(
-      makeAudit(
-        "sent",
-        "You",
-        `Shared a signing link with ${cleanSigners[0].name} for signature.`,
-        cleanSigners[0].id,
-      ),
-    );
-
-    const envelope: Envelope = {
-      id,
+    const payload: EnvelopeInput = {
       templateId,
-      title: title.trim(),
-      status: "awaiting",
+      title: title.trim() || template.defaultTitle,
       fields,
-      signers: cleanSigners,
+      signers: cleanSigners.map((signer) => ({
+        id: signer.id,
+        roleKey: signer.roleKey,
+        roleLabel: signer.roleLabel,
+        capacity: signer.capacity,
+        name: signer.name,
+        email: signer.email,
+      })),
       message: message.trim(),
-      createdAt: existingDraft?.createdAt ?? now,
-      sentAt: now,
-      updatedAt: now,
-      audit,
+      send,
     };
 
-    upsertEnvelope(envelope);
-    setSentEnvelope(envelope);
-    setFirstSignerId(cleanSigners[0].id);
-    setCopied(false);
-    notify("Document is ready to share.", "success");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    setBusy(send ? "send" : "save");
+    try {
+      const response = editingId
+        ? await api.updateEnvelope(editingId, payload)
+        : await api.createEnvelope(payload);
+      upsertEnvelope(response.envelope);
+      if (!send) {
+        notify("Draft saved.", "success");
+        go(`/document/${response.envelope.id}`);
+        return;
+      }
+      setSentEnvelope(response.envelope);
+      setEmailDelivery(response.emailDelivery ?? null);
+      setCopied(false);
+      notify(
+        response.emailDelivery?.delivered
+          ? "Document sent. The first signing email is on its way."
+          : "Document is ready to share.",
+        "success",
+      );
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        if (err.status === 401) {
+          await signOut();
+          return;
+        }
+        notify(err.message, "danger");
+      } else {
+        notify("Something went wrong. Try again.", "danger");
+      }
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function saveDraft() {
+    void persist(false);
+  }
+
+  function sendForSignature() {
+    void persist(true);
   }
 
   function closeSentModal() {
@@ -242,13 +270,15 @@ export function PreparePage({
     if (envelope) go(`/document/${envelope.id}`);
   }
 
-  const shareLink =
-    sentEnvelope && firstSignerId
-      ? makeSignLink(sentEnvelope, firstSignerId)
-      : "";
-  const firstSigner = sentEnvelope?.signers.find(
-    (signer) => signer.id === firstSignerId,
-  );
+  const firstSigner =
+    sentEnvelope?.signers.find((signer) => signer.status === "pending") ??
+    sentEnvelope?.signers[0];
+  const shareLink = firstSigner
+    ? sentEnvelope?.links?.[firstSigner.id] ?? ""
+    : "";
+  const nextSigner = sentEnvelope?.signers[1] ?? null;
+  const emailMode = emailDelivery?.mode ?? config?.emailMode ?? "off";
+  const emailDelivered = Boolean(emailDelivery?.delivered);
 
   async function handleCopyLink() {
     if (!shareLink) return;
@@ -259,6 +289,41 @@ export function PreparePage({
     } else {
       notify("Could not copy automatically. Select the link and copy it.", "danger");
     }
+  }
+
+  if (loadingDraft) {
+    return (
+      <div className="page prepare-page">
+        <div className="empty-state panel" role="status">
+          <div className="empty-orb">
+            <FileText size={24} />
+          </div>
+          <h2>Loading your draft…</h2>
+          <p>Fetching the latest details from your private workspace.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="page prepare-page">
+        <div className="empty-state panel">
+          <div className="empty-orb">
+            <Info size={24} />
+          </div>
+          <h2>We couldn't open that draft.</h2>
+          <p>{loadError}</p>
+          <button
+            type="button"
+            className="btn btn-dark"
+            onClick={() => go(`/template/${templateId}`)}
+          >
+            Back to template
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -276,15 +341,21 @@ export function PreparePage({
           <span className="prep-crumb">Prepare document</span>
         </div>
         <div className="prep-topbar-actions">
-          <button type="button" className="btn btn-outline btn-sm" onClick={saveDraft}>
-            Save draft
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={saveDraft}
+            disabled={busy !== null}
+          >
+            {busy === "save" ? "Saving…" : "Save draft"}
           </button>
           <button
             type="button"
             className="btn btn-dark btn-sm"
             onClick={sendForSignature}
+            disabled={busy !== null}
           >
-            <Send size={15} /> Send for signature
+            <Send size={15} /> {busy === "send" ? "Sending…" : "Send for signature"}
           </button>
         </div>
       </div>
@@ -293,14 +364,16 @@ export function PreparePage({
         <div>
           <div className="eyebrow">Prepare · {template.category}</div>
           <h1 className="page-title">
-            {existingDraft ? "Pick up your draft." : "Make it yours."}
+            {editingId ? "Pick up your draft." : "Make it yours."}
           </h1>
           <p className="page-subtitle">
             Fill in the blanks, add your signers, and send it out for signature.
             The preview on the right updates as you type.
           </p>
         </div>
-        <span className="draft-pill">Draft · saved locally</span>
+        <span className="draft-pill">
+          {editingId ? "Draft · saved to your workspace" : "New draft · not saved yet"}
+        </span>
       </div>
 
       <div className="prepare-layout">
@@ -466,8 +539,9 @@ export function PreparePage({
               <Users size={19} className="form-card-icon" />
             </div>
             <p className="form-hint">
-              Signers sign in order. DocuSlate does not send email — after this
-              step you will get a private link to share with each signer.
+              Signers sign in order. Each signer gets a private signing link when
+              it is their turn. DocuSlate can email the link or you can copy it
+              from the document page.
             </p>
 
             <div className="signer-edit-list">
@@ -543,8 +617,12 @@ export function PreparePage({
             <div className="inline-note">
               <ShieldCheck size={16} />
               <span>
-                The email is used on the signature certificate. No emails are sent
-                from this app.
+                Emails are used for signing links and the signature certificate.{" "}
+                {config?.emailMode === "live"
+                  ? "Signing emails are delivered automatically."
+                  : config?.emailMode === "console"
+                    ? "Local dev: email is in console mode, so share the private link from the document page."
+                    : "Automatic email is off on this server, so share the private link from the document page."}
               </span>
             </div>
           </section>
@@ -575,15 +653,22 @@ export function PreparePage({
           </section>
 
           <div className="form-actions">
-            <button type="button" className="btn btn-outline" onClick={saveDraft}>
-              Save as draft
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={saveDraft}
+              disabled={busy !== null}
+            >
+              {busy === "save" ? "Saving…" : "Save as draft"}
             </button>
             <button
               type="button"
               className="btn btn-dark btn-lg"
               onClick={sendForSignature}
+              disabled={busy !== null}
             >
-              Send for signature <ArrowRight size={18} />
+              {busy === "send" ? "Sending…" : "Send for signature"}{" "}
+              <ArrowRight size={18} />
             </button>
           </div>
 
@@ -616,8 +701,12 @@ export function PreparePage({
       <Modal
         open={Boolean(sentEnvelope)}
         onClose={closeSentModal}
-        eyebrow="Ready to sign"
-        title="Your document is ready to share."
+        eyebrow={emailDelivered ? "Sent for signature" : "Ready to sign"}
+        title={
+          emailDelivered
+            ? "Your document is on its way."
+            : "Your document is ready to share."
+        }
         size="md"
       >
         {sentEnvelope && firstSigner && (
@@ -626,42 +715,77 @@ export function PreparePage({
               <CheckCircle2 size={26} />
             </div>
             <p className="sent-lead">
-              <strong>{sentEnvelope.title}</strong> is saved on this device.
-              DocuSlate does not send email, so copy the private signing link for{" "}
-              <strong>{firstName(firstSigner.name)}</strong> and send it however
-              you like.
+              <strong>{sentEnvelope.title}</strong> is saved in your private
+              workspace.{" "}
+              {emailDelivered ? (
+                <>
+                  We emailed the private signing link to{" "}
+                  <strong>{firstSigner.email}</strong>. You can also copy it as a
+                  backup.
+                </>
+              ) : emailMode === "live" && emailDelivery?.error ? (
+                <>
+                  We could not send the email to{" "}
+                  <strong>{firstSigner.email}</strong> ({emailDelivery.error}). Copy
+                  the private signing link for{" "}
+                  <strong>{firstName(firstSigner.name)}</strong> and send it
+                  directly.
+                </>
+              ) : emailMode === "console" ? (
+                <>
+                  Local email is in console mode, so no real email was sent. Copy
+                  the private signing link for{" "}
+                  <strong>{firstName(firstSigner.name)}</strong> and send it
+                  however you like.
+                </>
+              ) : (
+                <>
+                  Automatic email is not set up on this server, so no email was
+                  sent. Copy the private signing link for{" "}
+                  <strong>{firstName(firstSigner.name)}</strong> and send it
+                  directly.
+                </>
+              )}
             </p>
 
-            <div className="share-box">
-              <div className="share-box-label">
-                <Link2 size={15} /> Signing link for {firstSigner.name}
+            {shareLink && (
+              <div className="share-box">
+                <div className="share-box-label">
+                  <Link2 size={15} /> Private signing link for {firstSigner.name}
+                </div>
+                <div className="share-row">
+                  <input
+                    className="input share-input"
+                    readOnly
+                    value={shareLink}
+                    onFocus={(event) => event.currentTarget.select()}
+                    aria-label="Signing link"
+                  />
+                  <button
+                    type="button"
+                    className={cx("btn btn-sm", copied ? "btn-lime" : "btn-dark")}
+                    onClick={handleCopyLink}
+                  >
+                    {copied ? <Check size={15} /> : <Copy size={15} />}
+                    {copied ? "Copied" : "Copy link"}
+                  </button>
+                </div>
               </div>
-              <div className="share-row">
-                <input
-                  className="input share-input"
-                  readOnly
-                  value={shareLink}
-                  onFocus={(event) => event.currentTarget.select()}
-                  aria-label="Signing link"
-                />
-                <button
-                  type="button"
-                  className={cx("btn btn-sm", copied ? "btn-lime" : "btn-dark")}
-                  onClick={handleCopyLink}
-                >
-                  {copied ? <Check size={15} /> : <Copy size={15} />}
-                  {copied ? "Copied" : "Copy link"}
-                </button>
-              </div>
-            </div>
+            )}
 
             <ol className="sent-steps">
               <li>
-                <span>1</span> Send this link to {firstName(firstSigner.name)}.
+                <span>1</span>{" "}
+                {emailDelivered
+                  ? `We emailed the link to ${firstSigner.name}.`
+                  : `Send the private link to ${firstName(firstSigner.name)}.`}
               </li>
               <li>
-                <span>2</span> After they sign, the next signer's link is generated
-                for you.
+                <span>2</span> When {firstName(firstSigner.name)} signs, the next
+                signer{nextSigner ? ` (${nextSigner.name})` : ""} gets their link{" "}
+                {emailMode === "live"
+                  ? "automatically by email."
+                  : "from the document page."}
               </li>
               <li>
                 <span>3</span> Print or save the completed document as a PDF with
@@ -672,21 +796,23 @@ export function PreparePage({
             <div className="sent-note">
               <Info size={16} />
               <span>
-                This app runs locally. The link carries a snapshot of the document,
-                so it works without a server. For multiple signers, share links one
-                at a time.
+                Only {firstName(firstSigner.name)} can use this link right now.
+                DocuSlate stores only a hash of the link token on the server, and
+                the link expires in 30 days.
               </span>
             </div>
 
             <div className="sent-actions">
-              <a
-                className="btn btn-outline"
-                href={shareLink}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Preview signing room <ExternalLink size={15} />
-              </a>
+              {shareLink && (
+                <a
+                  className="btn btn-outline"
+                  href={shareLink}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Preview signing room <ExternalLink size={15} />
+                </a>
+              )}
               <button
                 type="button"
                 className="btn btn-dark"

@@ -6,9 +6,12 @@ import {
   type ReactNode,
 } from "react";
 import { AlertCircle, CheckCircle2, Info } from "lucide-react";
+import { Brand } from "./components/Brand";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { ActivityPage } from "./pages/Activity";
+import { AnalyzePage } from "./pages/Analyze";
+import { AuthPage } from "./pages/AuthPage";
 import { DashboardPage } from "./pages/Dashboard";
 import { DocumentDetailPage } from "./pages/DocumentDetail";
 import { DocumentsPage } from "./pages/Documents";
@@ -16,7 +19,7 @@ import { PreparePage } from "./pages/Prepare";
 import { SignPage } from "./pages/Sign";
 import { TemplateDetailPage } from "./pages/TemplateDetail";
 import { TemplatesPage } from "./pages/Templates";
-import { StoreProvider } from "./store";
+import { StoreProvider, useAppStore } from "./store";
 import type { Notify } from "./types";
 import { cx, go, parseRoute, uid } from "./utils";
 
@@ -47,7 +50,17 @@ function ToastViewport({ toasts }: { toasts: Toast[] }) {
   );
 }
 
+function AppLoading() {
+  return (
+    <div className="app-loading" role="status">
+      <Brand />
+      <span className="app-loading-text">Opening your workspace…</span>
+    </div>
+  );
+}
+
 function AppContent() {
+  const { user, authReady } = useAppStore();
   const [hash, setHash] = useState(() => window.location.hash || "#/");
   const [menuOpen, setMenuOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -78,13 +91,25 @@ function AppContent() {
   if (route.page === "sign") {
     return (
       <>
-        <SignPage
-          key={`${route.envelopeId}:${route.signerId}`}
-          envelopeId={route.envelopeId}
-          signerId={route.signerId}
-          query={route.query}
-          notify={notify}
-        />
+        <SignPage key={route.token} token={route.token} notify={notify} />
+        <ToastViewport toasts={toasts} />
+      </>
+    );
+  }
+
+  if (!authReady) {
+    return (
+      <>
+        <AppLoading />
+        <ToastViewport toasts={toasts} />
+      </>
+    );
+  }
+
+  if (!user) {
+    return (
+      <>
+        <AuthPage notify={notify} />
         <ToastViewport toasts={toasts} />
       </>
     );
@@ -116,16 +141,14 @@ function AppContent() {
       break;
     case "document":
       page = (
-        <DocumentDetailPage
-          key={`${route.id}:${route.query.get("d") ?? "local"}`}
-          id={route.id}
-          query={route.query}
-          notify={notify}
-        />
+        <DocumentDetailPage key={route.id} id={route.id} notify={notify} />
       );
       break;
     case "activity":
       page = <ActivityPage />;
+      break;
+    case "analyze":
+      page = <AnalyzePage />;
       break;
     default:
       page = (
