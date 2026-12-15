@@ -26,11 +26,30 @@ const CODE_COOLDOWN_MS = 60 * 1000;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 5;
 const LOGIN_LOCK_MS = 15 * 60 * 1000;
-const AI_WINDOW_MS = 60 * 60 * 1000;
-const AI_MAX_REQUESTS = 20;
+const AI_WINDOW_MS = 24 * 60 * 60 * 1000;
+const AI_MAX_REQUESTS = 5;
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const MAX_FILE_BYTES = 3 * 1024 * 1024;
 const MAX_BODY_CHARS = 4_500_000;
 const SESSION_COOKIE = "docuslate_session";
+
+const OAUTH_PROVIDERS = {
+  google: {
+    label: "Google",
+    authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+    tokenUrl: "https://oauth2.googleapis.com/token",
+    profileUrl: "https://openidconnect.googleapis.com/v1/userinfo",
+    scope: "openid email profile",
+  },
+  github: {
+    label: "GitHub",
+    authorizeUrl: "https://github.com/login/oauth/authorize",
+    tokenUrl: "https://github.com/login/oauth/access_token",
+    profileUrl: "https://api.github.com/user",
+    emailsUrl: "https://api.github.com/user/emails",
+    scope: "read:user user:email",
+  },
+};
 
 const TEMPLATE_NAMES = {
   nda: "Mutual NDA",
@@ -213,6 +232,177 @@ function publicConfig() {
   return {
     emailMode: emailState().mode,
     aiConfigured: aiState().configured,
+  };
+}
+
+function oauthSettings(provider) {
+  const definition = OAUTH_PROVIDERS[provider];
+  if (!definition) return null;
+  const prefix = provider === "google" ? "GOOGLE" : "GITHUB";
+  const clientId = String(process.env[`${prefix}_CLIENT_ID`] || "").trim();
+  const clientSecret = String(process.env[`${prefix}_CLIENT_SECRET`] || "").trim();
+  return {
+    ...definition,
+    provider,
+    clientId,
+    clientSecret,
+    configured: Boolean(clientId && clientSecret),
+  };
+}
+
+function publicAuthProviders() {
+  return {
+    google: Boolean(oauthSettings("google")?.configured),
+    github: Boolean(oauthSettings("github")?.configured),
+  };
+}
+
+function redirectTo(location, extraHeaders = {}) {
+  const headers = new Headers({
+    location,
+    "cache-control": "no-store",
+    "referrer-policy": "strict-origin-when-cross-origin",
+  });
+  for (const [key, value] of Object.entries(extraHeaders)) {
+    if (value !== undefined) headers.set(key, value);
+  }
+  return new Response(null, { status: 302, headers });
+}
+
+function authFailureRedirect(req, message) {
+  const url = new URL("/", new URL(req.url).origin);
+  url.searchParams.set("authError", message);
+  url.hash = "/";
+  return redirectTo(url.toString());
+}
+
+function oauthDisplayName(name, email, fallback) {
+  const raw = String(name || "").replace(/\s+/g, " ").trim();
+  if (raw) return raw.slice(0, 80);
+  const guess = String(email || "")
+    .split("@")[0]
+    .replace(/[._-]+/g, " ")
+    .trim();
+  return (guess || fallback || "DocuSlate user").slice(0, 80);
+}
+
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 12_000) {
+  const response = await fetch(url, {
+    ...options,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const data = await response.json().catch(() => ({}));
+  return { response, data };
+}
+
+async function fetchOAuthProfile(provider, settings, code, redirectUri) {
+  if (provider === "google") {
+    const { response: tokenResponse, data: tokenData } = await fetchJsonWithTimeout(
+      settings.tokenUrl,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          accept: "application/json",
+        },
+        body: new URLSearchParams({
+          code,
+          client_id: settings.clientId,
+          client_secret: settings.clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: "authorization_code",
+        }).toString(),
+      },
+    );
+    if (!tokenResponse.ok || !tokenData.access_token) {
+      throw new Error("Google sign-in failed.");
+    }
+    const { response: infoResponse, data: info } = await fetchJsonWithTimeout(
+      settings.profileUrl,
+      {
+        headers: {
+          authorization: `Bearer ${tokenData.access_token}`,
+          accept: "application/json",
+        },
+      },
+    );
+    if (!infoResponse.ok || !info.email) {
+      throw new Error("Google did not share an email address for this account.");
+    }
+    if (info.email_verified === false) {
+      throw new Error("Your Google email address is not verified.");
+    }
+    const email = normalizeEmail(info.email);
+    if (!isValidEmail(email)) {
+      throw new Error("Google did not share a valid email address.");
+    }
+    return {
+      email,
+      name: oauthDisplayName(info.name, email, "Google user"),
+      providerId: String(info.sub || email),
+    };
+  }
+
+  const { response: tokenResponse, data: tokenData } = await fetchJsonWithTimeout(
+    settings.tokenUrl,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+      },
+      body: JSON.stringify({
+        client_id: settings.clientId,
+        client_secret: settings.clientSecret,
+        code,
+        redirect_uri: redirectUri,
+      }),
+    },
+  );
+  if (!tokenResponse.ok || !tokenData.access_token || tokenData.error) {
+    throw new Error("GitHub sign-in failed.");
+  }
+  const headers = {
+    authorization: `Bearer ${tokenData.access_token}`,
+    accept: "application/vnd.github+json",
+    "user-agent": "DocuSlate",
+    "x-github-api-version": "2022-11-28",
+  };
+  const [
+    { response: userResponse, data: githubUser },
+    { response: emailsResponse, data: emailsData },
+  ] = await Promise.all([
+    fetchJsonWithTimeout(settings.profileUrl, { headers }),
+    fetchJsonWithTimeout(settings.emailsUrl, { headers }),
+  ]);
+  if (
+    !userResponse.ok ||
+    !githubUser ||
+    (typeof githubUser.id !== "number" && typeof githubUser.id !== "string")
+  ) {
+    throw new Error("GitHub sign-in failed.");
+  }
+  const emails = Array.isArray(emailsData) ? emailsData : [];
+  const verified = emails.filter(
+    (entry) =>
+      entry &&
+      entry.verified === true &&
+      typeof entry.email === "string" &&
+      isValidEmail(normalizeEmail(entry.email)),
+  );
+  const primary = verified.find((entry) => entry.primary) || verified[0];
+  if (!primary) {
+    throw new Error(
+      emailsResponse.ok
+        ? "Your GitHub account needs a verified email address. Add one in GitHub settings and try again."
+        : "GitHub did not share your email address. Check the email permission and try again.",
+    );
+  }
+  const email = normalizeEmail(primary.email);
+  return {
+    email,
+    name: oauthDisplayName(githubUser.name || githubUser.login, email, "GitHub user"),
+    providerId: String(githubUser.id),
   };
 }
 
@@ -1263,7 +1453,7 @@ export function createApi(storage) {
       throw new ApiError(
         503,
         "ai_not_configured",
-        "AI template review is not set up yet. Add BASETEN_API_KEY to the server environment.",
+        "AI template review is not set up yet. Add AI_API_KEY to the server environment (for Groq or another OpenAI-compatible provider), or BASETEN_API_KEY for Baseten.",
       );
     }
     const rateKey = `rate:ai:${user.id}`;
@@ -1277,7 +1467,7 @@ export function createApi(storage) {
       throw new ApiError(
         429,
         "ai_limit",
-        "You have reached the AI review limit for this hour. Try again later.",
+        `You have reached the daily AI review limit (${AI_MAX_REQUESTS} reviews per day). Try again later.`,
       );
     }
 
@@ -1314,6 +1504,129 @@ export function createApi(storage) {
     usage.count += 1;
     await storage.set(rateKey, usage);
     return json({ analysis });
+  }
+
+  async function oauthStart(provider, req) {
+    const settings = oauthSettings(provider);
+    if (!settings) {
+      throw new ApiError(404, "oauth_unavailable", "That sign-in provider is not available.");
+    }
+    if (!settings.configured) {
+      throw new ApiError(
+        503,
+        "oauth_not_configured",
+        `Sign in with ${settings.label} is not set up on this site yet.`,
+      );
+    }
+    const origin = new URL(req.url).origin;
+    const state = newSecret();
+    await storage.set(`oauthstate:${hashHex(state)}`, {
+      provider,
+      expiresAt: Date.now() + OAUTH_STATE_TTL_MS,
+    });
+    const redirectUri = `${origin}/api/auth/oauth/${provider}/callback`;
+    const authorize = new URL(settings.authorizeUrl);
+    authorize.searchParams.set("client_id", settings.clientId);
+    authorize.searchParams.set("redirect_uri", redirectUri);
+    authorize.searchParams.set("response_type", "code");
+    authorize.searchParams.set("scope", settings.scope);
+    authorize.searchParams.set("state", state);
+    if (provider === "google") {
+      authorize.searchParams.set("access_type", "online");
+      authorize.searchParams.set("prompt", "select_account");
+    }
+    return redirectTo(authorize.toString());
+  }
+
+  async function findOrCreateOAuthUser(provider, profile) {
+    const providerKey = `oauth:${provider}:${hashHex(profile.providerId)}`;
+    const linkedUserId = await storage.get(providerKey);
+    let user = linkedUserId ? await storage.get(`user:${linkedUserId}`) : null;
+    if (!user) user = await getUserByEmail(storage, profile.email);
+    const now = nowIso();
+    if (!user) {
+      const userId = newId("usr");
+      user = {
+        id: userId,
+        name: cleanName(profile.name || "DocuSlate user", "name", 80),
+        email: profile.email,
+        emailVerified: true,
+        oauth: { [provider]: profile.providerId },
+        createdAt: now,
+        updatedAt: now,
+      };
+      await storage.set(`user:${userId}`, user);
+      await storage.set(`email:${hashHex(profile.email)}`, userId);
+    } else {
+      user.oauth = { ...(user.oauth || {}), [provider]: profile.providerId };
+      if (!user.emailVerified) user.emailVerified = true;
+      if (!user.name) user.name = cleanName(profile.name || "DocuSlate user", "name", 80);
+      user.updatedAt = now;
+      await storage.set(`user:${user.id}`, user);
+    }
+    await storage.set(providerKey, user.id);
+    return user;
+  }
+
+  async function oauthCallback(provider, req) {
+    const settings = oauthSettings(provider);
+    if (!settings) return authFailureRedirect(req, "That sign-in provider is not available.");
+    if (!settings.configured) {
+      return authFailureRedirect(req, `Sign in with ${settings.label} is not set up on this site yet.`);
+    }
+    const requestUrl = new URL(req.url);
+    const providerError = requestUrl.searchParams.get("error");
+    if (providerError) {
+      return authFailureRedirect(
+        req,
+        providerError === "access_denied"
+          ? `${settings.label} sign-in was cancelled.`
+          : `${settings.label} sign-in did not complete. Try again.`,
+      );
+    }
+    const code = requestUrl.searchParams.get("code") || "";
+    const state = requestUrl.searchParams.get("state") || "";
+    if (!code || !state) {
+      return authFailureRedirect(req, "The sign-in response was incomplete. Try again.");
+    }
+    const stateKey = `oauthstate:${hashHex(state)}`;
+    const saved = await storage.get(stateKey);
+    await storage.delete(stateKey);
+    if (!saved || saved.provider !== provider || saved.expiresAt <= Date.now()) {
+      return authFailureRedirect(req, "The sign-in request expired. Try again.");
+    }
+    let profile;
+    try {
+      profile = await fetchOAuthProfile(
+        provider,
+        settings,
+        code,
+        `${requestUrl.origin}/api/auth/oauth/${provider}/callback`,
+      );
+    } catch (error) {
+      console.error(
+        `OAuth ${provider} callback failed:`,
+        error instanceof Error ? error.message : error,
+      );
+      const safeMessage =
+        error instanceof Error && /email address|email permission/i.test(error.message)
+          ? error.message
+          : `We could not complete ${settings.label} sign-in. Try again.`;
+      return authFailureRedirect(req, safeMessage);
+    }
+    try {
+      const user = await findOrCreateOAuthUser(provider, profile);
+      const session = await createSession(storage, user.id, req);
+      return redirectTo(`${requestUrl.origin}/#/`, {
+        "set-cookie": session.cookie,
+      });
+    } catch (error) {
+      console.error(`OAuth ${provider} account error:`, error);
+      return authFailureRedirect(
+        req,
+        `We could not finish ${settings.label} sign-in. Try again.`,
+      );
+    }
   }
 
   return async function handle(req) {
@@ -1368,6 +1681,19 @@ export function createApi(storage) {
       }
       if (method === "GET" && pathname === "/auth/me") {
         return await me(req);
+      }
+      if (method === "GET" && pathname === "/auth/providers") {
+        return json({ providers: publicAuthProviders() });
+      }
+      const oauthStartMatch = pathname.match(/^\/auth\/oauth\/(google|github)\/start$/);
+      if (oauthStartMatch && method === "GET") {
+        return await oauthStart(oauthStartMatch[1], req);
+      }
+      const oauthCallbackMatch = pathname.match(
+        /^\/auth\/oauth\/(google|github)\/callback$/,
+      );
+      if (oauthCallbackMatch && method === "GET") {
+        return await oauthCallback(oauthCallbackMatch[1], req);
       }
 
       if (method === "GET" && pathname === "/envelopes") {

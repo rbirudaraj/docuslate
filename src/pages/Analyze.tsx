@@ -415,10 +415,11 @@ export function AnalyzePage() {
                 <div>
                   <strong>AI review is not configured on this server yet.</strong>
                   <span>
-                    Add <code>BASETEN_API_KEY</code> to the server environment
-                    variables (and optionally <code>BASETEN_MODEL_ID</code>), then
-                    reload. Locally, put it in <code>.env</code>. On Netlify, add it
-                    under Site configuration → Environment variables.
+                    Add <code>AI_API_KEY</code> to the server environment variables
+                    (with <code>AI_API_URL</code> and <code>AI_MODEL</code> for Groq),
+                    or add <code>BASETEN_API_KEY</code> for Baseten, then reload.
+                    Locally, put it in <code>.env</code>. On Netlify, add it under
+                    Site configuration → Environment variables.
                   </span>
                 </div>
               </div>
@@ -596,7 +597,7 @@ export function AnalyzePage() {
                 </li>
                 <li>
                   <CheckCircle2 size={16} />
-                  <span>Limit: 20 reviews per hour for each account.</span>
+                  <span>Limit: 5 reviews per day for each account.</span>
                 </li>
               </ul>
               <div className="inline-note">

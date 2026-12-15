@@ -1,6 +1,7 @@
 import type {
   AiAnalysis,
   AuthConfig,
+  AuthProviders,
   EmailDelivery,
   Envelope,
   EnvelopeResponse,
@@ -38,6 +39,10 @@ interface HealthResponse {
 interface MeResponse {
   user: User;
   config: AuthConfig;
+}
+
+interface AuthProvidersResponse {
+  providers: AuthProviders;
 }
 
 interface RegisterResponse {
@@ -169,6 +174,8 @@ export const api = {
     }),
 
   me: () => request<MeResponse>("/auth/me"),
+
+  authProviders: () => request<AuthProvidersResponse>("/auth/providers"),
 
   listEnvelopes: () => request<ListEnvelopesResponse>("/envelopes"),
 

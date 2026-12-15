@@ -146,6 +146,11 @@ export interface AuthConfig {
   aiConfigured: boolean;
 }
 
+export interface AuthProviders {
+  google: boolean;
+  github: boolean;
+}
+
 export interface EmailDelivery {
   mode: "live" | "console" | "off";
   delivered: boolean;

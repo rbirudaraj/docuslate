@@ -243,7 +243,7 @@ export async function analyzeDocument({ text, filename, truncated, notes = [] })
     throw new ApiError(
       503,
       "ai_not_configured",
-      "AI template review is not set up yet. Add BASETEN_API_KEY (and optionally BASETEN_MODEL_ID and BASETEN_API_URL) to the server environment.",
+      "AI template review is not set up yet. Add AI_API_KEY to the server environment (for Groq or another OpenAI-compatible provider), or BASETEN_API_KEY for Baseten.",
     );
   }
 
@@ -286,21 +286,21 @@ export async function analyzeDocument({ text, filename, truncated, notes = [] })
       throw new ApiError(
         502,
         "ai_auth",
-        "The AI service rejected its API key. Check BASETEN_API_KEY on the server.",
+        "The AI service rejected its API key. Check AI_API_KEY (or BASETEN_API_KEY) on the server.",
       );
     }
     if (response.status === 402) {
       throw new ApiError(
         402,
         "ai_credit",
-        "The AI account has no credit left. Add credit or change the AI key on the server.",
+        "The AI provider cannot accept more requests. Check your AI provider plan or key on the server.",
       );
     }
     if (response.status === 429) {
       throw new ApiError(
         429,
         "ai_busy",
-        "The AI service is busy right now. Try again in a minute.",
+        "The AI service is busy right now or its daily limit is reached. Try again later.",
       );
     }
     const detail =

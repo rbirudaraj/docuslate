@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Github,
+  Globe,
   Info,
   ShieldCheck,
   Sparkles,
@@ -12,7 +14,7 @@ import {
 import { api, ApiRequestError } from "../api";
 import { Brand } from "../components/Brand";
 import { useAppStore } from "../store";
-import type { Notify } from "../types";
+import type { AuthProviders, Notify } from "../types";
 import { firstName, isValidEmail } from "../utils";
 
 type Mode = "signin" | "signup" | "verify" | "forgot" | "reset";
@@ -65,6 +67,7 @@ export function AuthPage({ notify }: { notify: Notify }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"submit" | "resend" | null>(null);
+  const [providers, setProviders] = useState<AuthProviders | null>(null);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -73,6 +76,35 @@ export function AuthPage({ notify }: { notify: Notify }) {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [cooldown]);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .authProviders()
+      .then((response) => {
+        if (active) setProviders(response.providers);
+      })
+      .catch(() => {
+        if (active) setProviders(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const authError = params.get("authError");
+    if (!authError) return;
+    setError(authError);
+    params.delete("authError");
+    const query = params.toString();
+    window.history.replaceState(
+      {},
+      "",
+      `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash || "#/"}`,
+    );
+  }, []);
 
   const copy = MODE_COPY[mode];
   const targetEmail = pendingEmail || email.trim().toLowerCase();
@@ -597,6 +629,34 @@ export function AuthPage({ notify }: { notify: Notify }) {
               {busy === "submit" ? null : <ArrowRight size={18} />}
             </button>
           </form>
+
+          {(mode === "signin" || mode === "signup") &&
+            providers &&
+            (providers.google || providers.github) && (
+              <div className="auth-oauth">
+                <div className="auth-divider">
+                  <span>or continue with</span>
+                </div>
+                <div className="auth-oauth-stack">
+                  {providers.google && (
+                    <a
+                      className="btn btn-outline btn-full auth-oauth-btn"
+                      href="/api/auth/oauth/google/start"
+                    >
+                      <Globe size={17} /> Continue with Google
+                    </a>
+                  )}
+                  {providers.github && (
+                    <a
+                      className="btn btn-outline btn-full auth-oauth-btn"
+                      href="/api/auth/oauth/github/start"
+                    >
+                      <Github size={17} /> Continue with GitHub
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
 
           <div className="auth-switch">
             {mode === "signin" && (
