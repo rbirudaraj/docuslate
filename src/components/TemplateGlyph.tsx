@@ -1,5 +1,6 @@
 import {
   Briefcase,
+  FilePlus2,
   Gavel,
   Globe,
   GraduationCap,
@@ -24,6 +25,7 @@ const GLYPHS: Record<TemplateId, LucideIcon> = {
   "auction-property": Gavel,
   "influencer-brand-deal": Megaphone,
   "digital-resale-license": Package,
+  custom: FilePlus2,
 };
 
 export function TemplateGlyph({

@@ -63,6 +63,11 @@ async function sendEmail({ to, toName, subject, text, html }) {
     return { mode: "console", delivered: false };
   }
   const fromEmail = String(process.env.EMAIL_FROM || "").trim();
+  if (!/^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/.test(fromEmail)) {
+    throw new Error(
+      "EMAIL_FROM is not an email address. Set it in Netlify to the sender email you verified in Brevo, for example name@yourdomain.com, then redeploy.",
+    );
+  }
   const fromName = String(process.env.EMAIL_FROM_NAME || "DocuSlate").trim();
   let response;
   try {

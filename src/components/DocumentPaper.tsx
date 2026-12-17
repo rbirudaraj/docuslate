@@ -245,9 +245,11 @@ function BlockView({
       const List = block.ordered ? "ol" : "ul";
       return (
         <List className="doc-list">
-          {block.items.map((item, index) => (
-            <li key={index}>{renderText(item, ctx, fieldByKey)}</li>
-          ))}
+          {block.items
+            .filter((item) => item.trim() !== "")
+            .map((item, index) => (
+              <li key={index}>{renderText(item, ctx, fieldByKey)}</li>
+            ))}
         </List>
       );
     }
@@ -292,6 +294,35 @@ function BlockView({
             ))}
           </tbody>
         </table>
+      );
+    case "box":
+      return (
+        <div className="doc-box">
+          {block.title && block.title.trim() && (
+            <h3 className="doc-box-title">
+              {renderText(block.title, ctx, fieldByKey)}
+            </h3>
+          )}
+          {block.text &&
+            block.text
+              .split(/\n{2,}/)
+              .map((paragraph, index) =>
+                paragraph.trim() ? (
+                  <p className="doc-para" key={`p-${index}`}>
+                    {renderText(paragraph, ctx, fieldByKey)}
+                  </p>
+                ) : null,
+              )}
+          {block.items && block.items.some((item) => item.trim() !== "") && (
+            <ul className="doc-list">
+              {block.items
+                .filter((item) => item.trim() !== "")
+                .map((item, index) => (
+                  <li key={index}>{renderText(item, ctx, fieldByKey)}</li>
+                ))}
+            </ul>
+          )}
+        </div>
       );
     case "signatures":
       return (

@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Check,
   Clock3,
+  FilePlus2,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -60,6 +61,26 @@ export function TemplatesPage({ query }: { query: URLSearchParams }) {
           </span>
           <span className="heading-chip">No paywall, ever</span>
         </div>
+      </div>
+
+      <div className="analyze-cta panel builder-cta">
+        <span className="analyze-cta-icon">
+          <FilePlus2 size={20} />
+        </span>
+        <div className="analyze-cta-copy">
+          <strong>Need something different?</strong>
+          <span>
+            Build a custom document from scratch with a step-by-step builder for
+            page setup, containers, and fillable fields.
+          </span>
+        </div>
+        <button
+          type="button"
+          className="btn btn-dark btn-sm"
+          onClick={() => go("/build")}
+        >
+          <FilePlus2 size={15} /> Build a custom document
+        </button>
       </div>
 
       <div className="analyze-cta panel">

@@ -10,6 +10,7 @@ Built with React, TypeScript, Vite, and Netlify Functions.
 
 - **Create a private account** — sign up with your email and a 6-digit code, or sign in with Google or GitHub when OAuth is configured. Sessions use a secure HttpOnly cookie.
 - **Start from a real template** — fill in the blanks and watch the document update live.
+- **Build a custom document** — use a step-by-step builder to set up the page, add pages, text, tables, container boxes, and fillable fields with `{{token}}` placeholders, choose signer roles and their order, then fill in details and send it like any template document.
 - **Collect signatures in order** — send one active signing link at a time. With email configured, DocuSlate emails each signer when it is their turn. You can also copy the active link from the document page.
 - **Draw or type a signature** — includes electronic-records consent and a signature acknowledgement.
 - **Track every event** — created, sent, viewed, signed, completed, declined, and voided events are logged with times and actors.
@@ -199,6 +200,7 @@ netlify.toml               Build, functions, Node 22, security headers
 src/
   App.tsx                  Hash routing, auth gate, public signing route, toasts
   api.ts                   Typed fetch client for /api
+  custom.ts                Custom document builder defaults, palettes, and template builder
   templates.ts             Template content, fields, and signer roles
   types.ts                 Shared types
   store.tsx                Session and envelope store backed by the API
@@ -217,6 +219,7 @@ src/
     Activity.tsx           Workspace-wide audit feed
     Analyze.tsx            AI template review (paste text or upload a file)
     AuthPage.tsx           Sign up, verify, sign in, OAuth buttons, forgot/reset password
+    Builder.tsx            Step-by-step custom document builder
     Dashboard.tsx          Overview and template shelf
     DocumentDetail.tsx     Sharing, signers, audit trail, void/delete, print
     Documents.tsx          Document list with filters and search

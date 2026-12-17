@@ -12,6 +12,7 @@ import { TopBar } from "./components/TopBar";
 import { ActivityPage } from "./pages/Activity";
 import { AnalyzePage } from "./pages/Analyze";
 import { AuthPage } from "./pages/AuthPage";
+import { BuilderPage } from "./pages/Builder";
 import { DashboardPage } from "./pages/Dashboard";
 import { DocumentDetailPage } from "./pages/DocumentDetail";
 import { DocumentsPage } from "./pages/Documents";
@@ -134,6 +135,15 @@ function AppContent() {
         <PreparePage
           key={`${route.templateId}:${route.query.get("draft") ?? "new"}`}
           templateId={route.templateId}
+          query={route.query}
+          notify={notify}
+        />
+      );
+      break;
+    case "builder":
+      page = (
+        <BuilderPage
+          key={route.query.get("draft") ?? "new"}
           query={route.query}
           notify={notify}
         />

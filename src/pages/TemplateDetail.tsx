@@ -11,10 +11,10 @@ import {
 import { DocumentPaper } from "../components/DocumentPaper";
 import { TemplateGlyph } from "../components/TemplateGlyph";
 import { TEMPLATE_MAP } from "../templates";
-import type { TemplateId } from "../types";
+import type { BuiltInTemplateId } from "../types";
 import { formatDateShort, go, initFields, initSigners } from "../utils";
 
-export function TemplateDetailPage({ id }: { id: TemplateId }) {
+export function TemplateDetailPage({ id }: { id: BuiltInTemplateId }) {
   const template = TEMPLATE_MAP[id];
   const previewFields = initFields(template);
   const previewSigners = initSigners(template);

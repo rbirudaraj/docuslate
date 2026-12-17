@@ -21,7 +21,15 @@ import { Modal } from "../components/Modal";
 import { TemplateGlyph } from "../components/TemplateGlyph";
 import { TEMPLATE_MAP } from "../templates";
 import { useAppStore } from "../store";
-import type { EmailDelivery, Envelope, Notify, Signer, TemplateId } from "../types";
+import type {
+  BuiltInTemplateId,
+  EmailDelivery,
+  Envelope,
+  Notify,
+  Signer,
+  TemplateDef,
+  TemplateId,
+} from "../types";
 import {
   copyText,
   cx,
@@ -42,17 +50,25 @@ export function PreparePage({
   query: URLSearchParams;
   notify: Notify;
 }) {
-  const template = TEMPLATE_MAP[templateId];
+  const isCustom = templateId === "custom";
+  const builtInTemplate = isCustom
+    ? null
+    : TEMPLATE_MAP[templateId as BuiltInTemplateId];
   const { getEnvelope, upsertEnvelope, config, signOut } = useAppStore();
   const draftId = query.get("draft");
+  const [template, setTemplate] = useState<TemplateDef | null>(builtInTemplate);
   const [fields, setFields] = useState<Record<string, string>>(() =>
-    initFields(template),
+    builtInTemplate ? initFields(builtInTemplate) : {},
   );
-  const [signers, setSigners] = useState<Signer[]>(() => initSigners(template));
-  const [title, setTitle] = useState(template.defaultTitle);
+  const [signers, setSigners] = useState<Signer[]>(() =>
+    builtInTemplate ? initSigners(builtInTemplate) : [],
+  );
+  const [title, setTitle] = useState(
+    builtInTemplate?.defaultTitle ?? "Custom document",
+  );
   const [message, setMessage] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [loadingDraft, setLoadingDraft] = useState(Boolean(draftId));
+  const [loadingDraft, setLoadingDraft] = useState(Boolean(draftId) || isCustom);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<"save" | "send" | null>(null);
@@ -61,7 +77,15 @@ export function PreparePage({
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!draftId) return;
+    if (!draftId) {
+      if (isCustom) {
+        setLoadError(
+          "Open a custom document draft from the builder to fill it in and send it.",
+        );
+        setLoadingDraft(false);
+      }
+      return;
+    }
     let cancelled = false;
     setLoadingDraft(true);
     setLoadError(null);
@@ -74,8 +98,16 @@ export function PreparePage({
           );
           return;
         }
-        setFields(initFields(template, env.fields));
-        setSigners(initSigners(template, env.signers));
+        const nextTemplate = isCustom ? env.customTemplate : builtInTemplate;
+        if (!nextTemplate) {
+          setLoadError(
+            "This custom draft has no saved layout. Open the builder to rebuild it.",
+          );
+          return;
+        }
+        setTemplate(nextTemplate);
+        setFields(initFields(nextTemplate, env.fields));
+        setSigners(initSigners(nextTemplate, env.signers));
         setTitle(env.title);
         setMessage(env.message ?? "");
         setEditingId(env.id);
@@ -98,9 +130,10 @@ export function PreparePage({
     return () => {
       cancelled = true;
     };
-  }, [draftId, templateId, template, getEnvelope, signOut]);
+  }, [draftId, templateId, isCustom, builtInTemplate, getEnvelope, signOut]);
 
   const errorCount = Object.keys(errors).length;
+  const activeTemplate = template as TemplateDef;
 
   const previewSigners = useMemo(
     () =>
@@ -138,7 +171,7 @@ export function PreparePage({
     const next: Record<string, string> = {};
     if (!title.trim()) next.title = "Give this document a name.";
 
-    for (const field of template.fields) {
+    for (const field of activeTemplate.fields) {
       const value = (fields[field.key] ?? "").trim();
       if (field.required && !value) {
         next[`field:${field.key}`] = "This field is required.";
@@ -206,7 +239,8 @@ export function PreparePage({
     }));
     const payload: EnvelopeInput = {
       templateId,
-      title: title.trim() || template.defaultTitle,
+      ...(isCustom ? { customTemplate: activeTemplate } : {}),
+      title: title.trim() || activeTemplate.defaultTitle,
       fields,
       signers: cleanSigners.map((signer) => ({
         id: signer.id,
@@ -317,9 +351,32 @@ export function PreparePage({
           <button
             type="button"
             className="btn btn-dark"
-            onClick={() => go(`/template/${templateId}`)}
+            onClick={() =>
+              go(isCustom ? "/documents" : `/template/${templateId}`)
+            }
           >
-            Back to template
+            {isCustom ? "Back to documents" : "Back to template"}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!template) {
+    return (
+      <div className="page prepare-page">
+        <div className="empty-state panel">
+          <div className="empty-orb">
+            <Info size={24} />
+          </div>
+          <h2>We couldn't open that draft.</h2>
+          <p>Open a built-in template or a custom draft to continue.</p>
+          <button
+            type="button"
+            className="btn btn-dark"
+            onClick={() => go(isCustom ? "/build" : "/templates")}
+          >
+            {isCustom ? "Open the builder" : "Browse templates"}
           </button>
         </div>
       </div>
@@ -333,9 +390,12 @@ export function PreparePage({
           <button
             type="button"
             className="back-link"
-            onClick={() => go(`/template/${templateId}`)}
+            onClick={() =>
+              go(isCustom ? "/documents" : `/template/${templateId}`)
+            }
           >
-            <ArrowLeft size={16} /> Back to template
+            <ArrowLeft size={16} />{" "}
+            {isCustom ? "Back to documents" : "Back to template"}
           </button>
           <span className="prep-crumb-sep">/</span>
           <span className="prep-crumb">Prepare document</span>
@@ -426,6 +486,7 @@ export function PreparePage({
               <div className="template-chip-copy">
                 <strong>{template.name}</strong>
                 <span>
+                  {isCustom ? "Custom document" : template.name} ·{" "}
                   {template.signerRoles.length} signers · {template.pages.length}{" "}
                   pages · {template.fields.length} fields
                 </span>
@@ -433,9 +494,15 @@ export function PreparePage({
               <button
                 type="button"
                 className="text-link"
-                onClick={() => go("/templates")}
+                onClick={() =>
+                  go(
+                    isCustom && editingId
+                      ? `/build?draft=${encodeURIComponent(editingId)}`
+                      : "/templates",
+                  )
+                }
               >
-                Change
+                {isCustom ? "Edit layout" : "Change"}
               </button>
             </div>
           </section>

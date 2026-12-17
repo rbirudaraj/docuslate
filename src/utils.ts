@@ -1,5 +1,6 @@
 import { TEMPLATE_MAP, isTemplateId } from "./templates";
 import type {
+  BuiltInTemplateId,
   Envelope,
   Route,
   Signer,
@@ -138,7 +139,27 @@ export function avatarColor(seed: string): { background: string; color: string }
 }
 
 export function templateFor(env: Envelope): TemplateDef {
-  return TEMPLATE_MAP[env.templateId];
+  if (env.templateId === "custom") {
+    if (env.customTemplate) return env.customTemplate;
+    return {
+      id: "custom",
+      name: "Custom document",
+      shortName: "Custom",
+      category: "Custom",
+      description: "",
+      longDescription: "",
+      accent: "#6E9F61",
+      tint: "#E4F0DD",
+      ink: "#213A26",
+      minutes: 3,
+      defaultTitle: env.title,
+      signerRoles: [],
+      fields: [],
+      highlights: [],
+      pages: [[{ type: "note", text: "This custom document has no layout saved." }]],
+    };
+  }
+  return TEMPLATE_MAP[env.templateId as BuiltInTemplateId];
 }
 
 export function getSignedCount(env: Envelope): number {
@@ -287,11 +308,17 @@ export function parseRoute(hash: string): Route {
     }
     case "prepare": {
       const templateId = segments[1];
-      if (isTemplateId(templateId)) {
-        return { page: "prepare", templateId, query };
+      if (templateId === "custom" || isTemplateId(templateId)) {
+        return {
+          page: "prepare",
+          templateId: templateId as TemplateId,
+          query,
+        };
       }
       return { page: "not-found" };
     }
+    case "build":
+      return { page: "builder", query };
     case "document": {
       const id = segments[1];
       if (id) return { page: "document", id, query };

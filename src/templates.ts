@@ -1,4 +1,4 @@
-import type { TemplateDef, TemplateId } from "./types";
+import type { BuiltInTemplateId, TemplateDef } from "./types";
 
 /**
  * These are practical starting templates, not legal advice. Every document is
@@ -2013,15 +2013,18 @@ export const TEMPLATES: TemplateDef[] = [
   },
 ];
 
-export const TEMPLATE_MAP: Record<TemplateId, TemplateDef> = TEMPLATES.reduce(
-  (map, template) => {
-    map[template.id] = template;
-    return map;
-  },
-  {} as Record<TemplateId, TemplateDef>,
-);
+export const TEMPLATE_MAP: Record<BuiltInTemplateId, TemplateDef> =
+  TEMPLATES.reduce(
+    (map, template) => {
+      map[template.id as BuiltInTemplateId] = template;
+      return map;
+    },
+    {} as Record<BuiltInTemplateId, TemplateDef>,
+  );
 
-export function isTemplateId(value: string | undefined): value is TemplateId {
+export function isTemplateId(
+  value: string | undefined,
+): value is BuiltInTemplateId {
   return !!value && value in TEMPLATE_MAP;
 }
 

@@ -1,5 +1,6 @@
 import {
   Activity,
+  FilePlus2,
   Files,
   LayoutDashboard,
   Library,
@@ -57,6 +58,14 @@ export function Sidebar({
         route.page === "template" ||
         route.page === "prepare",
       count: TEMPLATES.length,
+    },
+    {
+      label: "Builder",
+      path: "/build",
+      icon: FilePlus2,
+      active:
+        route.page === "builder" ||
+        (route.page === "prepare" && route.templateId === "custom"),
     },
     {
       label: "AI review",
@@ -168,7 +177,7 @@ export function Sidebar({
           <span>Sign out</span>
         </button>
         <div className="sidebar-foot">
-          <span>DocuSlate 1.0</span>
+          <span>DocuSlate 1.1</span>
           <span>MIT License</span>
         </div>
       </aside>

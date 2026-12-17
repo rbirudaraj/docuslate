@@ -6,6 +6,7 @@ import {
   Clock3,
   Eye,
   FilePenLine,
+  FilePlus2,
   Library,
   PenLine,
   Plus,
@@ -115,6 +116,13 @@ export function DashboardPage() {
             >
               Start with a template
               <ArrowUpRight size={18} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost-light btn-lg"
+              onClick={() => go("/build")}
+            >
+              <FilePlus2 size={17} /> Build your own
             </button>
             <button
               type="button"

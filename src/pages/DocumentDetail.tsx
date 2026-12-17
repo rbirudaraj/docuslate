@@ -305,7 +305,13 @@ export function DocumentDetailPage({
             <button
               type="button"
               className="btn btn-dark btn-sm"
-              onClick={() => go(`/prepare/${envelope.templateId}`)}
+              onClick={() =>
+                go(
+                  envelope.templateId === "custom"
+                    ? "/build"
+                    : `/prepare/${envelope.templateId}`,
+                )
+              }
             >
               Use template again <ArrowRight size={15} />
             </button>
@@ -512,7 +518,13 @@ export function DocumentDetailPage({
               <button
                 type="button"
                 className="btn btn-dark btn-full"
-                onClick={() => go(`/prepare/${envelope.templateId}`)}
+                onClick={() =>
+                  go(
+                    envelope.templateId === "custom"
+                      ? "/build"
+                      : `/prepare/${envelope.templateId}`,
+                  )
+                }
               >
                 Use template again <ArrowRight size={15} />
               </button>
@@ -531,7 +543,13 @@ export function DocumentDetailPage({
               <button
                 type="button"
                 className="btn btn-dark btn-full"
-                onClick={() => go(`/prepare/${envelope.templateId}`)}
+                onClick={() =>
+                  go(
+                    envelope.templateId === "custom"
+                      ? "/build"
+                      : `/prepare/${envelope.templateId}`,
+                  )
+                }
               >
                 Use template again <ArrowRight size={15} />
               </button>

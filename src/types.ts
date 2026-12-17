@@ -1,4 +1,4 @@
-export type TemplateId =
+export type BuiltInTemplateId =
   | "nda"
   | "founders-vesting"
   | "advisor"
@@ -9,6 +9,8 @@ export type TemplateId =
   | "auction-property"
   | "influencer-brand-deal"
   | "digital-resale-license";
+
+export type TemplateId = BuiltInTemplateId | "custom";
 
 export type EnvelopeStatus = "draft" | "awaiting" | "completed" | "declined" | "voided";
 export type SignerStatus = "pending" | "signed" | "declined";
@@ -43,6 +45,7 @@ export type Block =
   | { type: "para"; text: string }
   | { type: "list"; items: string[]; ordered?: boolean }
   | { type: "table"; headers: string[]; rows: string[][] }
+  | { type: "box"; title?: string; text: string; items?: string[] }
   | { type: "vestingSchedule" }
   | { type: "signatures" }
   | { type: "note"; text: string }
@@ -55,7 +58,8 @@ export type TemplateCategory =
   | "Hiring"
   | "Sales"
   | "Real Estate"
-  | "Creator";
+  | "Creator"
+  | "Custom";
 
 export interface TemplateDef {
   id: TemplateId;
@@ -119,6 +123,7 @@ export interface AuditEvent {
 export interface Envelope {
   id: string;
   templateId: TemplateId;
+  customTemplate?: TemplateDef;
   title: string;
   status: EnvelopeStatus;
   fields: Record<string, string>;
@@ -192,8 +197,9 @@ export type Route =
   | { page: "dashboard" }
   | { page: "documents"; query: URLSearchParams }
   | { page: "templates"; query: URLSearchParams }
-  | { page: "template"; id: TemplateId; query: URLSearchParams }
+  | { page: "template"; id: BuiltInTemplateId; query: URLSearchParams }
   | { page: "prepare"; templateId: TemplateId; query: URLSearchParams }
+  | { page: "builder"; query: URLSearchParams }
   | { page: "document"; id: string; query: URLSearchParams }
   | { page: "sign"; token: string }
   | { page: "activity" }

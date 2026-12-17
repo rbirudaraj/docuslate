@@ -62,7 +62,172 @@ const TEMPLATE_NAMES = {
   "auction-property": "Real Estate Auction Purchase Agreement",
   "influencer-brand-deal": "Influencer Brand Collaboration Agreement",
   "digital-resale-license": "Digital Product Resale License",
+  custom: "Custom document",
 };
+
+const CUSTOM_FIELD_TYPES = new Set(["text", "textarea", "date", "number", "select"]);
+
+function cleanCustomString(value, max) {
+  return String(value ?? "").slice(0, max);
+}
+
+function cleanCustomList(value, maxItems, maxLength) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .slice(0, maxItems)
+    .map((item) => cleanCustomString(item, maxLength));
+}
+
+function cleanCustomColor(value, fallback) {
+  const raw = String(value ?? "").trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(raw) ? raw : fallback;
+}
+
+function sanitizeCustomBlock(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const type = String(raw.type ?? "");
+  const text = cleanCustomString(raw.text, 5000);
+  switch (type) {
+    case "title":
+      return { type, text: text.slice(0, 200) };
+    case "subtitle":
+      return { type, text: text.slice(0, 300) };
+    case "preamble":
+    case "heading":
+    case "para":
+    case "note":
+      return { type, text };
+    case "list": {
+      const items = cleanCustomList(raw.items, 40, 1000).filter((item) => item.trim());
+      if (items.length === 0) return null;
+      return raw.ordered ? { type, items, ordered: true } : { type, items };
+    }
+    case "table": {
+      const headers = cleanCustomList(raw.headers, 8, 120);
+      if (headers.length === 0) return null;
+      const rows = (Array.isArray(raw.rows) ? raw.rows : [])
+        .slice(0, 40)
+        .map((row) => cleanCustomList(row, 8, 300));
+      return { type, headers, rows };
+    }
+    case "box": {
+      const title = cleanCustomString(raw.title, 200);
+      const items = cleanCustomList(raw.items, 30, 500).filter((item) => item.trim());
+      if (!title.trim() && !text.trim() && items.length === 0) return null;
+      return items.length > 0
+        ? { type, title, text, items }
+        : { type, title, text };
+    }
+    case "spacer":
+    case "signatures":
+      return { type };
+    default:
+      return null;
+  }
+}
+
+function sanitizeCustomField(raw, seenKeys) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const key = String(raw.key ?? "").trim();
+  if (!/^[a-zA-Z0-9_]{1,40}$/.test(key) || seenKeys.has(key)) return null;
+  seenKeys.add(key);
+  const label = cleanCustomString(raw.label, 100).trim() || key;
+  const type = CUSTOM_FIELD_TYPES.has(raw.type) ? raw.type : "text";
+  const field = { key, label, type };
+  if (raw.placeholder) field.placeholder = cleanCustomString(raw.placeholder, 160);
+  if (raw.help) field.help = cleanCustomString(raw.help, 240);
+  if (raw.defaultValue !== undefined && raw.defaultValue !== null) {
+    field.defaultValue = cleanCustomString(raw.defaultValue, 500);
+  }
+  if (type === "select") {
+    const options = cleanCustomList(raw.options, 20, 120)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    field.options = options.length > 0 ? options : ["Option 1"];
+  }
+  if (raw.required) field.required = true;
+  if (raw.wide) field.wide = true;
+  return field;
+}
+
+function sanitizeCustomTemplate(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ApiError(
+      400,
+      "invalid_template",
+      "Add at least one page to your custom template.",
+    );
+  }
+  const pagesRaw = Array.isArray(raw.pages) ? raw.pages.slice(0, 30) : [];
+  const pages = pagesRaw.map((page) =>
+    Array.isArray(page)
+      ? page
+          .slice(0, 100)
+          .map((block) => sanitizeCustomBlock(block))
+          .filter(Boolean)
+      : [],
+  );
+  if (pages.length === 0 || pages.every((page) => page.length === 0)) {
+    throw new ApiError(
+      400,
+      "invalid_template",
+      "Add at least one page with content to your custom template.",
+    );
+  }
+  const seenFieldKeys = new Set();
+  const fields = (Array.isArray(raw.fields) ? raw.fields : [])
+    .slice(0, 40)
+    .map((field) => sanitizeCustomField(field, seenFieldKeys))
+    .filter(Boolean);
+  const seenRoleKeys = new Set();
+  const signerRoles = (Array.isArray(raw.signerRoles) ? raw.signerRoles : [])
+    .slice(0, 8)
+    .map((role, index) => {
+      if (!role || typeof role !== "object") return null;
+      let key = String(role.key ?? "");
+      if (!/^[a-zA-Z0-9_-]{1,40}$/.test(key) || seenRoleKeys.has(key)) {
+        key = `role${index + 1}`;
+        while (seenRoleKeys.has(key)) key = `${key}x`;
+      }
+      seenRoleKeys.add(key);
+      const label = cleanCustomString(role.label, 100).trim() || `Signer ${index + 1}`;
+      return {
+        key,
+        label,
+        capacity: cleanCustomString(role.capacity, 160).trim() || label,
+        blurb: cleanCustomString(role.blurb, 200).trim(),
+      };
+    })
+    .filter(Boolean);
+  if (signerRoles.length === 0) {
+    signerRoles.push({
+      key: "signer1",
+      label: "Signer",
+      capacity: "Signer",
+      blurb: "",
+    });
+  }
+  const name =
+    cleanCustomString(raw.name, 120).replace(/\s+/g, " ").trim() ||
+    "Custom document";
+  return {
+    id: "custom",
+    name,
+    shortName: cleanCustomString(raw.shortName, 60).trim() || name.slice(0, 60),
+    category: "Custom",
+    description: cleanCustomString(raw.description, 500),
+    longDescription: cleanCustomString(raw.longDescription, 1000),
+    accent: cleanCustomColor(raw.accent, "#6E9F61"),
+    tint: cleanCustomColor(raw.tint, "#E4F0DD"),
+    ink: cleanCustomColor(raw.ink, "#213A26"),
+    minutes: 3,
+    defaultTitle: cleanCustomString(raw.defaultTitle, 140).trim() || name,
+    signerRoles,
+    fields,
+    highlights: cleanCustomList(raw.highlights, 6, 160).filter((item) => item.trim()),
+    pages,
+  };
+}
 
 const nowIso = () => new Date().toISOString();
 const hashHex = (value) => createHash("sha256").update(String(value)).digest("hex");
@@ -599,6 +764,11 @@ function validateEnvelopeInput(body) {
   if (!(templateId in TEMPLATE_NAMES)) {
     throw new ApiError(400, "invalid_template", "Choose a valid template.");
   }
+  const send = Boolean(body.send);
+  let customTemplate;
+  if (templateId === "custom" && body.customTemplate) {
+    customTemplate = sanitizeCustomTemplate(body.customTemplate);
+  }
   const title = String(body.title ?? "").replace(/\s+/g, " ").trim();
   if (!title) throw new ApiError(400, "invalid_input", "Give this document a name.");
   if (title.length > 140) {
@@ -628,13 +798,16 @@ function validateEnvelopeInput(body) {
   const signers = body.signers.map((raw) => {
     const name = String(raw?.name ?? "").replace(/\s+/g, " ").trim();
     const email = normalizeEmail(raw?.email);
-    if (!name) {
+    if (send && !name) {
       throw new ApiError(400, "invalid_signers", "Enter a name for every signer.");
     }
     if (name.length > 100) {
       throw new ApiError(400, "invalid_signers", "A signer name is too long.");
     }
-    if (!isValidEmail(email)) {
+    if (email && !isValidEmail(email)) {
+      throw new ApiError(400, "invalid_signers", "Enter a valid email for every signer.");
+    }
+    if (send && !email) {
       throw new ApiError(400, "invalid_signers", "Enter a valid email for every signer.");
     }
     let id =
@@ -656,11 +829,12 @@ function validateEnvelopeInput(body) {
 
   return {
     templateId,
+    ...(customTemplate ? { customTemplate } : {}),
     title,
     fields,
     signers,
     message: cleanText(body.message, 1000).trim(),
-    send: Boolean(body.send),
+    send,
   };
 }
 
@@ -759,7 +933,14 @@ async function signContext(storage, rawToken) {
 function buildEnvelopeBody(input, user, existing) {
   const now = nowIso();
   const actor = user.name;
-  const templateName = TEMPLATE_NAMES[input.templateId];
+  const sourceLabel =
+    input.templateId === "custom"
+      ? "your custom template"
+      : `the ${TEMPLATE_NAMES[input.templateId]} template`;
+  const customTemplate =
+    input.templateId === "custom"
+      ? input.customTemplate || existing?.customTemplate
+      : undefined;
   const id = existing?.id ?? newId("env");
   const audit = existing?.audit
     ? [...existing.audit]
@@ -769,7 +950,7 @@ function buildEnvelopeBody(input, user, existing) {
           at: now,
           type: "created",
           actor,
-          detail: `Created ${input.send ? "" : "the draft "}from the ${templateName} template.`,
+          detail: `Created ${input.send ? "" : "the draft "}from ${sourceLabel}.`,
         },
       ];
   if (input.send) {
@@ -786,6 +967,7 @@ function buildEnvelopeBody(input, user, existing) {
     id,
     ownerId: user.id,
     templateId: input.templateId,
+    ...(customTemplate ? { customTemplate } : {}),
     title: input.title,
     status: input.send ? "awaiting" : "draft",
     fields: input.fields,
@@ -1071,6 +1253,13 @@ export function createApi(storage) {
     const { user } = await requireUser(req, storage);
     const body = await readJson(req);
     const input = validateEnvelopeInput(body);
+    if (input.templateId === "custom" && !input.customTemplate) {
+      throw new ApiError(
+        400,
+        "invalid_template",
+        "Add at least one page to your custom template.",
+      );
+    }
     const origin = new URL(req.url).origin;
     const envelope = buildEnvelopeBody(input, user, null);
     let emailDelivery = null;
@@ -1653,7 +1842,7 @@ export function createApi(storage) {
         return json({
           ok: true,
           service: "docuslate",
-          version: "1.0.0",
+          version: "1.1.0",
           ...publicConfig(),
         });
       }

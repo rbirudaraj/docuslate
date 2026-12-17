@@ -6,6 +6,7 @@ import type {
   Envelope,
   EnvelopeResponse,
   SigningContext,
+  TemplateDef,
   User,
 } from "./types";
 
@@ -74,6 +75,7 @@ interface SignResponse {
 
 export interface EnvelopeInput {
   templateId: string;
+  customTemplate?: TemplateDef;
   title: string;
   fields: Record<string, string>;
   signers: Array<{
