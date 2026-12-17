@@ -1,3 +1,4 @@
+import type { CustomBuilderState } from "./custom";
 import type {
   AiAnalysis,
   AuthConfig,
@@ -227,6 +228,12 @@ export const api = {
 
   analyze: (input: AnalyzePayload) =>
     request<{ analysis: AiAnalysis }>("/ai/analyze", {
+      method: "POST",
+      body: input,
+    }),
+
+  generateTemplate: (input: { description: string }) =>
+    request<{ draft: CustomBuilderState }>("/ai/generate-template", {
       method: "POST",
       body: input,
     }),

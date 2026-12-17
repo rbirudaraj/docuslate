@@ -12,6 +12,7 @@ import {
   Info,
   Palette,
   Plus,
+  Sparkles,
   Trash2,
   Users,
 } from "lucide-react";
@@ -150,7 +151,7 @@ export function BuilderPage({
   query: URLSearchParams;
   notify: Notify;
 }) {
-  const { getEnvelope, upsertEnvelope, signOut } = useAppStore();
+  const { getEnvelope, upsertEnvelope, signOut, config } = useAppStore();
   const draftId = query.get("draft");
   const [state, setState] = useState<CustomBuilderState>(() => defaultCustomState());
   const [step, setStep] = useState(0);
@@ -161,6 +162,9 @@ export function BuilderPage({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [addTypes, setAddTypes] = useState<Record<number, BuilderBlockType>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [aiDescription, setAiDescription] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!draftId) return;
@@ -379,6 +383,39 @@ export function BuilderPage({
         ? current
         : { ...current, roles: current.roles.filter((_, ri) => ri !== index) },
     );
+  }
+
+  async function generateWithAI() {
+    if (aiBusy) return;
+    const description = aiDescription.trim();
+    if (description.length < 8) {
+      setAiError("Describe the document in a few words first.");
+      return;
+    }
+    setAiError(null);
+    setAiBusy(true);
+    try {
+      const response = await api.generateTemplate({ description });
+      setState(response.draft);
+      setErrors({});
+      setStep(1);
+      notify("AI created a template. Check the pages, fields, and signers.", "success");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (error) {
+      if (error instanceof ApiRequestError) {
+        if (error.status === 401) {
+          await signOut();
+          return;
+        }
+        setAiError(error.message);
+        notify(error.message, "danger");
+      } else {
+        setAiError("AI could not create the template. Try again.");
+        notify("AI could not create the template. Try again.", "danger");
+      }
+    } finally {
+      setAiBusy(false);
+    }
   }
 
   async function copyToken(key: string) {
@@ -616,7 +653,68 @@ export function BuilderPage({
           )}
 
           {step === 0 && (
-            <section className="form-card">
+            <>
+              <section className="form-card builder-ai-card">
+                <div className="form-card-head">
+                  <div>
+                    <div className="form-step">Optional · AI</div>
+                    <h2>Create from a short description</h2>
+                  </div>
+                  <Sparkles size={19} className="form-card-icon" />
+                </div>
+                <p className="form-hint">
+                  Describe the document in one or two sentences. AI will fill the
+                  pages, fields, and signers for you. You can edit everything
+                  after.
+                </p>
+                <div className="field">
+                  <label className="field-label" htmlFor="builder-ai-description">
+                    Description
+                  </label>
+                  <textarea
+                    id="builder-ai-description"
+                    className="input textarea"
+                    rows={2}
+                    value={aiDescription}
+                    onChange={(event) => {
+                      setAiDescription(event.target.value);
+                      setAiError(null);
+                    }}
+                    placeholder="e.g. Freelance design contract with a 50% deposit and two revision rounds."
+                    disabled={aiBusy}
+                  />
+                </div>
+                {aiError && (
+                  <div className="field-error" role="alert">
+                    {aiError}
+                  </div>
+                )}
+                {config && !config.aiConfigured && (
+                  <div className="inline-note">
+                    <Info size={16} />
+                    <span>
+                      AI is not set up on this site yet. Add AI_API_KEY on the
+                      server to use it.
+                    </span>
+                  </div>
+                )}
+                <div className="builder-add-row">
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => void generateWithAI()}
+                    disabled={aiBusy || !config?.aiConfigured}
+                  >
+                    <Sparkles size={15} />{" "}
+                    {aiBusy ? "Creating…" : "Create with AI"}
+                  </button>
+                </div>
+                <div className="field-help">
+                  This replaces the current pages, fields, and signers.
+                </div>
+              </section>
+
+              <section className="form-card">
               <div className="form-card-head">
                 <div>
                   <div className="form-step">Step 01</div>
@@ -704,6 +802,7 @@ export function BuilderPage({
                 </div>
               </div>
             </section>
+            </>
           )}
 
           {step === 1 && (

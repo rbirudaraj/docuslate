@@ -1,7 +1,7 @@
 {
   "name": "docuslate",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "description": "DocuSlate — a free, open-source document signing app with templates, private accounts, secure signing links, and AI template review.",
   "license": "MIT",

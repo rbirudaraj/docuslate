@@ -177,7 +177,7 @@ export function Sidebar({
           <span>Sign out</span>
         </button>
         <div className="sidebar-foot">
-          <span>DocuSlate 1.1</span>
+          <span>DocuSlate 1.2</span>
           <span>MIT License</span>
         </div>
       </aside>

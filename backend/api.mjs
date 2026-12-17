@@ -7,7 +7,13 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { promisify } from "node:util";
-import { analyzeDocument, aiState, cleanPastedText, extractUploadText } from "./ai.mjs";
+import {
+  analyzeDocument,
+  aiState,
+  cleanPastedText,
+  extractUploadText,
+  generateTemplateDraft,
+} from "./ai.mjs";
 import {
   emailState,
   sendCompletionNotice,
@@ -1695,6 +1701,81 @@ export function createApi(storage) {
     return json({ analysis });
   }
 
+  async function generateTemplateRequest(req) {
+    const { user } = await requireUser(req, storage);
+    if (!aiState().configured) {
+      throw new ApiError(
+        503,
+        "ai_not_configured",
+        "AI template creation is not set up yet. Add AI_API_KEY to the server environment (for Groq or another OpenAI-compatible provider), or BASETEN_API_KEY for Baseten.",
+      );
+    }
+    const rateKey = `rate:ai:${user.id}`;
+    const now = Date.now();
+    const usage = (await storage.get(rateKey)) || { windowStart: now, count: 0 };
+    if (now - usage.windowStart > AI_WINDOW_MS) {
+      usage.windowStart = now;
+      usage.count = 0;
+    }
+    if (usage.count >= AI_MAX_REQUESTS) {
+      throw new ApiError(
+        429,
+        "ai_limit",
+        `You have reached the daily AI limit (${AI_MAX_REQUESTS} requests per day). Try again later.`,
+      );
+    }
+    const body = await readJson(req);
+    const description = cleanText(body.description, 1500);
+    if (description.length < 8) {
+      throw new ApiError(
+        422,
+        "empty_description",
+        "Describe the document in a few words first.",
+      );
+    }
+    const generated = await generateTemplateDraft({ description });
+    const palettes = [
+      { name: "Sage", accent: "#6E9F61", tint: "#E4F0DD", ink: "#213A26" },
+      { name: "Coral", accent: "#F06F4F", tint: "#FBE6DD", ink: "#5C2618" },
+      { name: "Indigo", accent: "#6C7FE0", tint: "#E8ECFB", ink: "#263269" },
+      { name: "Amber", accent: "#D99A2B", tint: "#FBF0D8", ink: "#5B3C09" },
+      { name: "Plum", accent: "#9A6BB5", tint: "#F0E6F6", ink: "#3E234D" },
+      { name: "Teal", accent: "#3D9C98", tint: "#DDF3EE", ink: "#153F3D" },
+    ];
+    const paletteIndex = Math.max(
+      0,
+      palettes.findIndex((palette) => palette.name === generated.palette),
+    );
+    const palette = palettes[paletteIndex] ?? palettes[0];
+    const template = sanitizeCustomTemplate({
+      name: generated.name,
+      shortName: generated.name.slice(0, 60),
+      defaultTitle: generated.name,
+      accent: palette.accent,
+      tint: palette.tint,
+      ink: palette.ink,
+      pages: generated.pages,
+      fields: generated.fields,
+      signerRoles: generated.roles,
+    });
+    usage.count += 1;
+    await storage.set(rateKey, usage);
+    return json({
+      draft: {
+        name: template.name,
+        paletteIndex,
+        pages: template.pages,
+        fields: template.fields,
+        roles: template.signerRoles.map((role) => ({
+          key: role.key,
+          label: role.label,
+          capacity: role.capacity,
+          blurb: role.blurb,
+        })),
+      },
+    });
+  }
+
   async function oauthStart(provider, req) {
     const settings = oauthSettings(provider);
     if (!settings) {
@@ -1842,7 +1923,7 @@ export function createApi(storage) {
         return json({
           ok: true,
           service: "docuslate",
-          version: "1.1.0",
+          version: "1.2.0",
           ...publicConfig(),
         });
       }
@@ -1915,6 +1996,9 @@ export function createApi(storage) {
 
       if (method === "POST" && pathname === "/ai/analyze") {
         return await analyzeRequest(req);
+      }
+      if (method === "POST" && pathname === "/ai/generate-template") {
+        return await generateTemplateRequest(req);
       }
 
       throw new ApiError(404, "not_found", "That API route does not exist.");
